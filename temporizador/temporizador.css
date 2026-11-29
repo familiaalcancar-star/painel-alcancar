@@ -10,3 +10,7 @@
 #apresentar b{font-size:clamp(20px,4vw,44px);background:#bce9d5;color:#10241e;padding:16px 34px;border-radius:14px}
 #apresentar span{color:#a8b6c9;font-size:clamp(14px,2vw,20px)}
 .altar-erro{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:6vw;font-size:clamp(18px,3vw,34px);color:#ffcf70;background:#000}
+
+/* Avisos maiores (pedido 29/11): faixa mais alta e destaque maior, centralizado */
+#altarStrip{max-height:30vh;font-weight:600;line-height:1.15}
+#altarFull{font-weight:700;line-height:1.12;padding:6vh 6vw}
