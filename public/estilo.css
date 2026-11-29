@@ -560,3 +560,6 @@ tr.busca-achado th,tr.busca-achado td{background:var(--gold-soft)}
 .minha-ev .minha-c.ev,.minha-ev .minha-c.ev small{color:var(--muted);font-weight:600}
 .minha-ev .minha-ev-img{width:48px;height:27px}
 .minha-dia.so-evento h3{font-size:15px;color:var(--muted)}
+
+/* Botão do temporizador (aba Checklist) */
+.temp-btn{display:flex;justify-content:center;align-items:center;gap:8px;width:100%;margin:0 0 14px;font-size:17px;padding:14px;background:var(--blue);color:#fff;border-color:var(--blue);text-decoration:none}
