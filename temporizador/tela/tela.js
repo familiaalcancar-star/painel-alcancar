@@ -1,0 +1,13 @@
+// Tela do altar: mesma lógica e visual do altar.js original. Lê o estado pelo link (sem login).
+const K=new URLSearchParams(location.search).get('k')||'';let state,received=0,lastOk=0;
+async function poll(){try{const s=await rpc('temporizador_tela',{p_token:K});if(s&&s.ok===false){document.body.innerHTML='<div class="altar-erro">Link da tela inválido ou trocado.<br>Abra a tela do altar pelo controle do temporizador.</div>';return}if(!state||s.revision>=state.revision){state=s;received=performance.now();lastOk=received;$('altarTitle').textContent=s.title;$('altarStrip').textContent=s.message;$('altarStrip').hidden=s.mode!=='strip';$('altarFull').textContent=s.message;$('altarFull').hidden=s.mode!=='full';$('altarBody').hidden=s.mode==='full';fit()}}catch(e){}setTimeout(poll,500)}
+function fit(){const strip=$('altarStrip');strip.style.fontSize=Math.min(innerHeight*.04,48)+'px';while(!strip.hidden&&strip.scrollHeight>innerHeight*.22&&parseFloat(strip.style.fontSize)>16)strip.style.fontSize=(parseFloat(strip.style.fontSize)-1)+'px';const t=$('altarTime');t.style.fontSize=Math.min(innerWidth*.28,Math.max(40,innerHeight-$('altarTitle').offsetHeight-(strip.hidden?0:strip.offsetHeight)-innerHeight*.14)*.9)+'px';if(t.scrollWidth>innerWidth*.96)t.style.fontSize=parseFloat(t.style.fontSize)*(innerWidth*.96/t.scrollWidth)+'px';const full=$('altarFull');full.style.fontSize=Math.min(innerWidth*.07,100)+'px';while(!full.hidden&&full.scrollHeight>innerHeight&&parseFloat(full.style.fontSize)>20)full.style.fontSize=(parseFloat(full.style.fontSize)-2)+'px'}
+setInterval(()=>{if(!state)return;const r=remaining(state,received);const text=format(r);if($('altarTime').textContent!==text){$('altarTime').textContent=text;fit()}$('altarTime').className=tone(r);const offline=performance.now()-lastOk>2200;$('altarConnection').hidden=!offline;$('altarConnection').textContent='SEM CONEXÃO · contagem estimada';},100);
+// Tela cheia: botão do original + "Iniciar apresentação" com um clique (igual ao telão do sorteio).
+const cheia=()=>document.documentElement.requestFullscreen().catch(()=>{});
+$('fullscreen').onclick=cheia;
+const ap=$('apresentar');const atualizaAp=()=>{ap.hidden=!!document.fullscreenElement||!document.fullscreenEnabled};
+ap.onclick=cheia;document.addEventListener('fullscreenchange',()=>{atualizaAp();fit()});document.addEventListener('dblclick',()=>document.fullscreenElement?document.exitFullscreen():cheia());atualizaAp();
+// Esconde o cursor do mouse depois de 3 s parado.
+let tCur;const cur=()=>{document.body.classList.remove('sem-cursor');clearTimeout(tCur);tCur=setTimeout(()=>document.body.classList.add('sem-cursor'),3000)};addEventListener('mousemove',cur);cur();
+window.addEventListener('resize',fit);poll();
