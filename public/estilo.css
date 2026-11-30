@@ -581,3 +581,13 @@ tr.busca-achado th,tr.busca-achado td{background:var(--gold-soft)}
 
 /* 9 abas (admin) cabendo no celular */
 @media (max-width:430px){nav.tabs button{font-size:9.6px;padding:9px 0 11px;letter-spacing:-.3px;overflow:hidden;white-space:nowrap}nav.tabs button .ic{font-size:19px}nav.tabs button>span:last-child,nav.tabs button>.lb{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+
+/* Ajustes: cargos extras compactos */
+.ex-box{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:150px}
+.ex-chip{margin:0 !important;padding:4px 4px 4px 10px;display:inline-flex;align-items:center;gap:4px;font-size:13px}
+.ex-chip.ex-novo{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset}
+.ex-x{background:none;border:0;color:var(--muted);font-size:13px;padding:2px 6px;cursor:pointer;border-radius:999px}
+.ex-x:hover{color:#fff;background:#333}
+.ex-add{width:auto !important;min-width:0;padding:5px 8px !important;font-size:13px;border-radius:999px}
+.ex-chip[hidden],.ex-add[hidden]{display:none !important}
+.ex-add{max-width:120px}
