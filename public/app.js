@@ -29,7 +29,7 @@ const S = { pronto:false, sessao:undefined, uid:null, email:'', cfg:null, cfgLoa
   prox:[], mesEsc:[], avisos:[], eventos:[], names:{}, tab:'inicio', filtro:'todas',
   mes: new Date().toISOString().slice(0,7) };
 const TABS = [
-  {id:'inicio', label:'Início', ic:'🏠'}, {id:'escala', label:'Escala', ic:'📋'}, {id:'minha', label:'Agenda', ic:'🗓️'}, {id:'avisos', label:'Avisos', ic:'📣'},
+  {id:'inicio', label:'Início', ic:'🏠'}, {id:'escala', label:'Escala', ic:'📋'}, {id:'minha', label:'Agenda', ic:'🗓️'}, {id:'avisos', label:'Avisos', ic:'📣'}, {id:'conexoes', label:'Conexões', ic:'🤝'},
   {id:'checkin', label:'Check-in', ic:'✅', gestao:true}, {id:'midia', label:'Checklist', ic:'🎬', midia:true}, {id:'historico', label:'Histórico', ic:'🕘', owner:true},
   {id:'ajustes', label:'Ajustes', ic:'⚙️', owner:true}, {id:'ajuda', label:'Ajuda', ic:'❓', hidden:true}];
 const $ = s => document.querySelector(s);
@@ -212,6 +212,7 @@ const lerEscalas = (de, ate, lim) => veEquipes() ? sb.from('escalas').select('id
   : sb.rpc('escalas_publicas', {p_de:de, p_ate:ate});
 async function carregarProx(){ S.prox = linhas(await lerEscalas(hoje(), '9999-12-31', 400)); }
 async function carregarMes(){ const m = S.mes; const l = linhas(await lerEscalas(m+'-01', m+'-31', 400)); if (m === S.mes) S.mesEsc = l; }
+async function carregarConexoesInfo(){ const r = await sb.from('conexoes_info').select('*'); S.conInfo = {}; (r.data || []).forEach(x => { S.conInfo[x.conexao] = x; }); }
 async function carregarAvisos(){ S.avisos = linhas(await sb.from('avisos').select('id,d,autor').order('criado_em', {ascending:false}).limit(60)); }
 async function carregarEventos(){ S.eventos = linhas(await sb.from('eventos').select('id,d,autor').order('data').limit(300)); }
 function assinarMes(){ carregarMes().then(render); }
@@ -221,7 +222,7 @@ async function carregarPrivado(){ await Promise.all([carregarPessoas(), carregar
 const RECARGA = {
   config: () => carregarConfig(), pessoas: async () => { await carregarPessoas(); fecharChat(); if ($('#dlg').open) $('#dlg').close(); }, cadastros: () => carregarPessoas(),
   escalas: () => Promise.all([carregarVeCk(), carregarProx(), carregarMes(), S.ckD ? ckCarregarDocs() : null, MK.data ? mkCarregarEscala() : null, MK.data ? mkCarregarStatus() : null]),
-  avisos: () => carregarAvisos(), eventos: () => carregarEventos(), checkin_itens: () => ckCarregarItens(), checkin_marcas: () => Promise.all([S.ckD ? ckCarregarMarcas() : null, MK.data ? mkCarregarStatus() : null]),
+  avisos: () => carregarAvisos(), eventos: () => carregarEventos(), conexoes_info: () => carregarConexoesInfo(), checkin_itens: () => ckCarregarItens(), checkin_marcas: () => Promise.all([S.ckD ? ckCarregarMarcas() : null, MK.data ? mkCarregarStatus() : null]),
   checklist_marcas: () => MK.data ? mkCarregarMarcas() : null, checklist_itens: () => MK.itens ? mkCarregarItens() : null,
   evento_participantes: () => PR.lista ? prCarregar() : null,
   evento_presencas: () => Promise.all([PR.lista ? prCarregar() : null, MK.data ? mkCarregarStatus() : null]),
@@ -379,7 +380,7 @@ async function init(){
   sb.auth.onAuthStateChange((ev, session) => { setTimeout(() => aplicarSessao(session), 0); if (ev === 'PASSWORD_RECOVERY') setTimeout(formNovaSenha, 600); });
   erroNaUrl();
   try { await carregarConfig(); S.mes = proxCulto().slice(0,7);
-    await carregarPessoas(); await Promise.all([carregarProx(), carregarMes(), carregarAvisos(), carregarEventos(), carregarVeCk()]); await carregarChat(); }
+    await carregarPessoas(); await Promise.all([carregarProx(), carregarMes(), carregarAvisos(), carregarEventos(), carregarVeCk(), carregarConexoesInfo()]); await carregarChat(); }
   catch(e){ console.warn(e); }
   await pushEstado();
   S.pronto = true;
@@ -588,7 +589,7 @@ function render(){
   const t = TABS.find(x => x.id === S.tab);
   if (!t || (t.owner && !isAdm()) || (t.gestao && !veCheckin()) || (t.midia && !veChecklist()) || (t.eu && !veEquipes())) S.tab = 'inicio';
   if (!S.cfg && S.tab!=='ajustes') { v.innerHTML = isAdm() ? '<div class="empty">O painel ainda não está configurado.<br><br><button class="btn" data-go="ajustes">Configurar agora</button></div>' : '<div class="empty">Não foi possível carregar o painel agora. Confira a internet e tente de novo.</div>'; return; }
-  const fns = {inicio:viewInicio, escala:viewEscala, checkin:viewCheckin, midia:viewMidia, minha:viewMinha, avisos:viewAvisos, historico:viewHistorico, ajustes:viewAjustes, ajuda:viewAjuda};
+  const fns = {inicio:viewInicio, escala:viewEscala, checkin:viewCheckin, midia:viewMidia, minha:viewMinha, avisos:viewAvisos, conexoes:viewConexoes, historico:viewHistorico, ajustes:viewAjustes, ajuda:viewAjuda};
   v.innerHTML = bannerPerfil() + bannerCadastro() + fns[S.tab]();
   let k = 0; document.querySelectorAll('details.area').forEach(d => { d.dataset.k = S.tab+(k++); if (abertos.includes(d.dataset.k)) d.open = true; });
   if (S.tab==='historico' && isAdm()) carregarHistorico();
@@ -598,6 +599,65 @@ document.addEventListener('click', e => { const g = e.target.closest('[data-ir]'
   S.tab = tab; history.replaceState(null,'','#'+tab); renderTabs(); render();
   requestAnimationFrame(() => { const el = document.getElementById(alvo); if (el) { el.scrollIntoView({behavior:'smooth', block:'start'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1800); } }); });
 document.addEventListener('click', e => { const g=e.target.closest('[data-go]'); if(g){ S.tab=g.dataset.go; history.replaceState(null,'','#'+S.tab); renderTabs(); render(); window.scrollTo(0,0); }});
+
+/* ---------- CONEXÕES: cartão de cada conexão (todos veem; edita o líder da própria conexão ou o admin) ---------- */
+const CX = {aberta:null};
+const cxInfo = id => (S.conInfo || {})[id] || {};
+const podeEditarCx = id => !!S.uid && (isAdm() || (aprovado(S.uid) && (S.pessoas[S.uid]||{}).papel === 'lider' && (S.pessoas[S.uid]||{}).conexao === id));
+const cxIniciais = n => String(n||'').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0,2).toUpperCase();
+const cxLogo = (c, cls) => { const l = cxInfo(c.id).logo; return l ? '<img class="'+cls+'" src="'+esc(l)+'" alt="Logo da conexão '+esc(c.nome)+'" loading="lazy">' : '<span class="'+cls+' cx-sem">'+esc(cxIniciais(c.nome))+'</span>'; };
+function viewConexoes(){
+  const lst = conexoes(); if (!lst.length) return '<div class="empty">Nenhuma conexão cadastrada.</div>';
+  if (CX.aberta && lst.some(c => c.id === CX.aberta)) return viewConexao(lst.find(c => c.id === CX.aberta));
+  return '<div class="bar"><h2 style="font-size:22px">Conexões</h2></div><p class="meta" style="margin:-4px 0 12px">Encontre uma conexão perto de você. Toque para ver dia, horário, endereço e contato.</p>'
+    + '<div class="cx-grade">'+lst.map(c => { const i = cxInfo(c.id);
+      return '<button class="cx-quad" data-cx="'+esc(c.id)+'">'+cxLogo(c, 'cx-logo')+'<b>'+esc(c.nome)+'</b>'+(i.dia || i.horario ? '<small>'+esc([i.dia, i.horario].filter(Boolean).join(' · '))+'</small>' : '')+'</button>'; }).join('')+'</div>';
+}
+function viewConexao(c){
+  const i = cxInfo(c.id), cs = (i.contatos || []).filter(x => x && (x.nome || x.whatsapp));
+  const temAlgo = i.dia || i.horario || i.local || i.endereco || cs.length;
+  let h = '<button class="link" data-cx-voltar style="margin-bottom:10px">‹ Todas as conexões</button>'
+    + '<div class="card cx-det"><div class="cx-topo">'+cxLogo(c, 'cx-logo grande')+'<div><span class="meta">Conexão</span><h2 style="margin:2px 0 0">'+esc(c.nome)+'</h2></div></div>';
+  if (!temAlgo) h += '<div class="empty" style="margin-top:12px">As informações desta conexão ainda não foram preenchidas.</div>';
+  if (i.dia || i.horario) h += '<div class="cx-linha"><span>🗓️</span><div><span class="meta">Quando</span><br><b>'+esc([i.dia, i.horario].filter(Boolean).join(' · '))+'</b></div></div>';
+  if (i.local) h += '<div class="cx-linha"><span>🏠</span><div><span class="meta">Local</span><br><b>'+esc(i.local)+'</b></div></div>';
+  if (i.endereco) h += '<div class="cx-linha"><span>📍</span><div><span class="meta">Endereço</span><br><b>'+esc(i.endereco)+'</b><br><a class="btn small" style="margin-top:8px" href="https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(i.endereco)+'" target="_blank" rel="noopener">Como chegar</a></div></div>';
+  if (cs.length) h += '<div class="cx-linha"><span>💬</span><div style="flex:1"><span class="meta">Fale com a liderança</span>'+cs.map(x => '<div class="cx-cont"><b>'+esc(x.nome || 'Contato')+'</b>'+(String(x.whatsapp||'').replace(/\D/g,'').length >= 10 ? '<a class="btn small zap" href="'+esc(waUrl(x.whatsapp, 'Olá, '+(x.nome ? String(x.nome).split(' ')[0] : '')+'! Vi a conexão '+c.nome+' no app da Família Alcançar e gostaria de participar.'))+'" target="_blank" rel="noopener">WhatsApp</a>' : '')+'</div>').join('')+'</div></div>';
+  if (i.atualizado_em && temAlgo) h += '<p class="meta" style="margin-top:12px">Atualizado em '+esc(new Date(i.atualizado_em).toLocaleDateString('pt-BR', {timeZone:'America/Sao_Paulo'}))+(i.atualizado_por_nome ? ' por '+esc(i.atualizado_por_nome) : '')+'</p>';
+  if (podeEditarCx(c.id)) h += '<button class="btn" style="margin-top:14px;width:100%" data-cx-editar="'+esc(c.id)+'">✏️ Editar informações da conexão</button>';
+  return h + '</div>';
+}
+function editarConexao(id){
+  const c = conexoes().find(k => k.id === id); if (!c || !podeEditarCx(id)) return;
+  const i = cxInfo(id), cs = (i.contatos || []).concat([{}, {}]).slice(0, 2);
+  abrir('<form><h2>✏️ Conexão '+esc(c.nome)+'</h2>'
+    + '<label class="f" for="cxLogo">Logo da conexão</label>'+(i.logo ? '<div style="margin-bottom:6px">'+cxLogo(c, 'cx-logo')+'</div>' : '')+'<input class="inp" id="cxLogo" name="logo" type="file" accept="image/*">'+(i.logo ? '<label class="hint" style="display:block"><input type="checkbox" name="semlogo"> Remover a logo atual</label>' : '')
+    + '<div class="row"><div><label class="f" for="cxDia">Dia</label><input class="inp" id="cxDia" name="dia" maxlength="40" placeholder="Ex.: Toda quinta-feira" value="'+esc(i.dia||'')+'"></div>'
+    + '<div><label class="f" for="cxHora">Horário</label><input class="inp" id="cxHora" name="horario" maxlength="40" placeholder="Ex.: 20h" value="'+esc(i.horario||'')+'"></div></div>'
+    + '<label class="f" for="cxLocal">Local</label><input class="inp" id="cxLocal" name="local" maxlength="120" placeholder="Ex.: Casa da família Silva" value="'+esc(i.local||'')+'">'
+    + '<label class="f" for="cxEnd">Endereço</label><input class="inp" id="cxEnd" name="endereco" maxlength="200" placeholder="Rua, número, bairro – Atibaia/SP" value="'+esc(i.endereco||'')+'">'
+    + cs.map((x, k) => '<fieldset class="cx-fs"><legend>Contato '+(k+1)+(k ? ' (opcional)' : '')+'</legend><label class="f" for="cxN'+k+'">Nome</label><input class="inp" id="cxN'+k+'" name="n'+k+'" maxlength="60" value="'+esc(x.nome||'')+'">'
+      + '<label class="f" for="cxW'+k+'">WhatsApp com DDD</label><input class="inp" id="cxW'+k+'" name="w'+k+'" type="tel" inputmode="tel" maxlength="30" placeholder="(11) 99999-9999" value="'+esc(x.whatsapp||'')+'"></fieldset>').join('')
+    + '<p class="hint">Essas informações ficam visíveis para todos que abrirem o app, inclusive sem login.</p>'
+    + '<div class="end"><button type="button" class="btn ghost" data-cancel>Cancelar</button><button type="submit" class="btn">Salvar</button></div></form>',
+    async fd => {
+      const contatos = [0, 1].map(k => ({nome: String(fd.get('n'+k)||'').trim(), whatsapp: String(fd.get('w'+k)||'').trim()})).filter(x => x.nome || x.whatsapp);
+      if (contatos.some(x => x.whatsapp && x.whatsapp.replace(/\D/g,'').length < 10)) { toast('Informe o WhatsApp com DDD.'); return false; }
+      let logo = fd.get('semlogo') ? '' : (i.logo || ''); const f = fd.get('logo');
+      if (f && f.size) { try { const b = await arquivoParaImg(f); const caminho = 'conexoes/'+id+'/'+Date.now()+(b.type === 'image/webp' ? '.webp' : '.jpg');
+          const up = await sb.storage.from('imagens').upload(caminho, b, {contentType:b.type, upsert:false}); if (up.error) throw up.error;
+          logo = sb.storage.from('imagens').getPublicUrl(caminho).data.publicUrl; } catch(e){ console.warn(e); toast('Não consegui enviar a logo.'); return false; } }
+      const r = await sb.from('conexoes_info').upsert({conexao:id, logo, dia:fd.get('dia'), horario:fd.get('horario'), local:fd.get('local'), endereco:fd.get('endereco'), contatos});
+      if (r.error) { toast('Não foi possível salvar: '+String(r.error.message||'')); return false; }
+      await logar('editou', 'config', 'Conexão '+c.nome+': informações atualizadas', null, null);
+      await carregarConexoesInfo(); toast('Conexão atualizada.'); return true;
+    });
+}
+document.addEventListener('click', e => {
+  const q = e.target.closest('[data-cx]'); if (q) { CX.aberta = q.dataset.cx; render(); window.scrollTo(0,0); return; }
+  if (e.target.closest('[data-cx-voltar]')) { CX.aberta = null; render(); return; }
+  const ed = e.target.closest('[data-cx-editar]'); if (ed) editarConexao(ed.dataset.cxEditar);
+});
 
 /* ---------- INÍCIO ---------- */
 const imgTag = (src, cls) => src && /^(data:image\/|https:\/\/|imagens\/)/.test(src) ? '<img class="'+cls+'" src="'+esc(src)+'" alt="" loading="lazy">' : '';
