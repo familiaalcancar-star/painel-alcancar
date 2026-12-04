@@ -2643,3 +2643,476 @@ select * from (values
  ('Gestão de culto','staff','Observações',9,'Observações do culto (se precisar relatar algo)','texto',true,false)
 ) v(funcao, area, bloco, ordem, texto, tipo, ativo, destaque)
 where not exists (select 1 from checklist_itens i where i.area = 'staff' and i.funcao = v.funcao and i.texto = v.texto);
+
+-- ===== 2026-11-24-meu-perfil-salvar.sql =====
+-- ---------- Meu perfil: a própria pessoa completa nome, apelido e WhatsApp (24/11/2026; migração "meu_perfil_salvar",
+-- copiada do banco em 04/12/2026) ----------
+create or replace function public.meu_perfil_salvar(p_nome text, p_apelido text, p_whatsapp text) returns pessoas
+language plpgsql security definer set search_path to 'public' as $$
+declare r pessoas; n text := trim(regexp_replace(coalesce(p_nome,''), '\s+', ' ', 'g'));
+  a text := left(trim(coalesce(p_apelido,'')), 40); w text := left(trim(coalesce(p_whatsapp,'')), 30);
+begin
+  if auth.uid() is null or not sessao_pode_escrever() then raise exception 'Entre na sua conta para salvar.'; end if;
+  if length(n) < 3 or position(' ' in n) = 0 then raise exception 'Preencha o nome completo (nome e sobrenome).'; end if;
+  if length(regexp_replace(w, '\D', '', 'g')) < 10 then raise exception 'Informe o WhatsApp com DDD.'; end if;
+  update pessoas set nome = left(n, 120), apelido = a, whatsapp = w where id = auth.uid() returning * into r;
+  if r.id is null then
+    update cadastros set nome = left(n, 120), apelido = a, whatsapp = w where id = auth.uid();
+    if not found then raise exception 'Cadastro não encontrado. Faça o cadastro primeiro.'; end if;
+    select * into r from pessoas where id = auth.uid();
+  end if;
+  insert into historico (acao, tipo, resumo, por, por_nome)
+  values ('editou', 'config', 'Atualizou o próprio perfil: '||coalesce(nullif(a,''), split_part(n,' ',1)), auth.uid(), coalesce(nullif(a,''), split_part(n,' ',1)));
+  return r;
+end $$;
+revoke all on function public.meu_perfil_salvar(text,text,text) from public;
+grant execute on function public.meu_perfil_salvar(text,text,text) to authenticated;
+
+-- ===== 2026-11-29-temporizador-estrutura.sql =====
+-- ---------- Temporizador de palco: tabela e funções (29/11/2026; migração "temporizador", copiada do banco em 04/12/2026).
+-- A permissão (extra "Time") está em 2026-11-29-temporizador.sql, que vem logo depois. ----------
+create table if not exists public.temporizador (
+  id text primary key default 'principal',
+  st jsonb not null,
+  ancora timestamptz not null default now(),   -- momento em que st.remaining foi calculado
+  revision int not null default 0,
+  ids text[] not null default '{}',             -- últimos comandos aplicados (evita aplicar duas vezes)
+  token text not null default encode(gen_random_bytes(24), 'hex'),
+  atualizado_por uuid, atualizado_em timestamptz default now()
+);
+alter table public.temporizador enable row level security;  -- acesso só pelas funções abaixo
+
+insert into public.temporizador (id, st) values ('principal', '{"stages":[{"name":"Momento Conexão","minutes":15},{"name":"Início do culto","minutes":40},{"name":"Ministração","minutes":60}],"index":0,"title":"Momento Conexão","remaining":900,"running":false,"message":"","mode":"off","service":"Manhã · 09h30"}')
+on conflict (id) do nothing;
+
+create or replace function public.pode_temporizador() returns boolean
+language sql stable security definer set search_path to 'public' as $$
+  select is_admin() or tem_midia()
+      or coalesce((select gestao from pessoas where id = auth.uid() and status = 'aprovado' and not banco), false)
+$$;
+
+create or replace function public.temporizador_restante(t temporizador) returns double precision
+language sql stable as $$
+  select (t.st->>'remaining')::double precision
+       - case when (t.st->>'running')::boolean then extract(epoch from (clock_timestamp() - t.ancora)) else 0 end
+$$;
+
+create or replace function public.temporizador_json(t temporizador) returns jsonb
+language sql stable as $$
+  select t.st || jsonb_build_object('remaining', temporizador_restante(t), 'revision', t.revision,
+                                    'agora', round(extract(epoch from clock_timestamp()) * 1000))
+$$;
+
+create or replace function public.temporizador_estado() returns jsonb
+language plpgsql stable security definer set search_path to 'public' as $$
+declare t temporizador;
+begin
+  if not pode_temporizador() then raise exception 'Sem permissão para o temporizador.'; end if;
+  select * into t from temporizador where id = 'principal';
+  return temporizador_json(t);
+end $$;
+
+create or replace function public.temporizador_tela(p_token text) returns jsonb
+language plpgsql stable security definer set search_path to 'public' as $$
+declare t temporizador;
+begin
+  select * into t from temporizador where id = 'principal' and token = p_token and length(coalesce(p_token,'')) >= 20;
+  if t.id is null then return jsonb_build_object('ok', false); end if;
+  return temporizador_json(t) - 'stages' - 'service' || jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.temporizador_link(p_trocar boolean default false) returns text
+language plpgsql security definer set search_path to 'public' as $$
+declare k text;
+begin
+  if not pode_temporizador() then raise exception 'Sem permissão para o temporizador.'; end if;
+  if p_trocar then update temporizador set token = encode(gen_random_bytes(24), 'hex') where id = 'principal'; end if;
+  select token into k from temporizador where id = 'principal';
+  return k;
+end $$;
+
+create or replace function public.temporizador_comando(p_acao text, p_dados jsonb, p_revision int, p_id text) returns jsonb
+language plpgsql security definer set search_path to 'public' as $$
+declare t temporizador; s jsonb; idx int; tx text; md text; amt int; e jsonb; clean jsonb := '[]'; nm text; mi int; sv text;
+begin
+  if not pode_temporizador() then raise exception 'Sem permissão para o temporizador.'; end if;
+  if p_id is null or length(p_id) not between 1 and 100 then raise exception 'Comando sem identificador válido.'; end if;
+  select * into t from temporizador where id = 'principal' for update;
+  if p_id = any(t.ids) then return temporizador_json(t); end if;
+  if p_revision is distinct from t.revision then raise exception 'Outro operador alterou o painel. Confira os dados e tente novamente.'; end if;
+  -- congela o tempo atual (como o servidor original: remaining = restante agora; âncora = agora)
+  s := t.st || jsonb_build_object('remaining', temporizador_restante(t));
+  p_dados := coalesce(p_dados, '{}');
+  if p_acao = 'run' then
+    if jsonb_typeof(p_dados->'value') <> 'boolean' then raise exception 'Estado inválido.'; end if;
+    s := s || jsonb_build_object('running', (p_dados->>'value')::boolean);
+  elsif p_acao = 'adjust' then
+    amt := (p_dados->>'seconds')::int;
+    if amt is null or amt not in (-60, 60, 300) then raise exception 'Ajuste inválido.'; end if;
+    s := s || jsonb_build_object('remaining', (s->>'remaining')::double precision + amt);
+  elsif p_acao in ('select', 'reset') then
+    idx := case when p_acao = 'select' then (p_dados->>'index')::int else (s->>'index')::int end;
+    if idx is null or idx < 0 or idx >= jsonb_array_length(s->'stages') then raise exception 'Etapa inválida.'; end if;
+    s := s || jsonb_build_object('index', idx, 'title', s->'stages'->idx->>'name', 'remaining', ((s->'stages'->idx->>'minutes')::int) * 60,
+                                 'running', false, 'message', '', 'mode', 'off');
+  elsif p_acao = 'title' then
+    tx := trim(coalesce(p_dados->>'text', ''));
+    if length(tx) not between 1 and 60 then raise exception 'Use um título de 1 a 60 caracteres.'; end if;
+    s := s || jsonb_build_object('title', tx);
+  elsif p_acao = 'message' then
+    tx := coalesce(p_dados->>'text', ''); md := p_dados->>'mode';
+    if length(tx) > 180 or md is null or md not in ('off','strip','full') then raise exception 'Aviso inválido.'; end if;
+    if md <> 'off' and trim(tx) = '' then raise exception 'Escreva o aviso antes de exibir.'; end if;
+    s := s || jsonb_build_object('message', trim(tx), 'mode', md);
+  elsif p_acao = 'settings' then
+    if jsonb_typeof(p_dados->'stages') <> 'array' or jsonb_array_length(p_dados->'stages') <> 3 then raise exception 'Informe as três etapas.'; end if;
+    for e in select * from jsonb_array_elements(p_dados->'stages') loop
+      nm := trim(coalesce(e->>'name', ''));
+      mi := case when jsonb_typeof(e->'minutes') = 'number' and (e->>'minutes') ~ '^\d+$' then (e->>'minutes')::int end;
+      if length(nm) not between 1 and 60 or mi is null or mi not between 1 and 300 then raise exception 'Cada etapa precisa de nome e duração de 1 a 300 minutos.'; end if;
+      clean := clean || jsonb_build_array(jsonb_build_object('name', nm, 'minutes', mi));
+    end loop;
+    sv := p_dados->>'service';
+    if sv is null or sv not in ('Manhã · 09h30','Noite · 18h30','Evento') then raise exception 'Culto inválido.'; end if;
+    s := s || jsonb_build_object('stages', clean, 'service', sv);
+  else
+    raise exception 'Comando desconhecido.';
+  end if;
+  update temporizador set st = s, ancora = clock_timestamp(), revision = revision + 1,
+         ids = (array_append(ids, p_id))[greatest(1, array_length(ids,1) - 48):],
+         atualizado_por = auth.uid(), atualizado_em = now()
+   where id = 'principal' returning * into t;
+  return temporizador_json(t);
+end $$;
+
+revoke all on function public.temporizador_estado(), public.temporizador_link(boolean), public.temporizador_comando(text,jsonb,int,text), public.temporizador_tela(text), public.pode_temporizador() from public;
+grant execute on function public.temporizador_estado(), public.temporizador_link(boolean), public.temporizador_comando(text,jsonb,int,text), public.pode_temporizador() to authenticated;
+grant execute on function public.temporizador_tela(text) to anon, authenticated;
+
+-- ===== 2026-11-29-temporizador.sql =====
+-- Temporizador de palco (porte do "Temporizador_Alcancar v1.0" do Drive da igreja: holyrics/Ferramentas).
+-- Aplicado no Supabase em 29/11/2026 (migrações "temporizador" e "temporizador_permissao_time").
+--
+-- Estrutura (já criada):
+--   temporizador(id 'principal', st jsonb, ancora timestamptz, revision int, ids text[], token text, atualizado_por, atualizado_em)
+--     st = {stages[3]{name,minutes}, index, title, remaining, running, message, mode off|strip|full, service}
+--     Restante = st.remaining - (agora - ancora) quando running (mesma conta do servidor.py original).
+--   Funções: temporizador_estado(), temporizador_comando(acao, dados, revision, id), temporizador_link(trocar),
+--            temporizador_tela(token) [sem login], temporizador_json/restante (internas).
+--   Regras iguais ao original: ajuste só -60/+60/+300 s; etapa/reinício carrega pausado e limpa aviso;
+--   título 1..60; aviso até 180; 3 etapas de 1..300 min; revisão e id de comando contra conflito/duplicidade.
+--
+-- Permissão (29/11): admin, extra "Time" ou escalado HOJE na Staff em "Gestão de culto".
+
+alter table pessoas  add column if not exists "time" boolean not null default false;
+alter table convites add column if not exists "time" boolean not null default false;
+
+do $$ declare f text := pg_get_functiondef('public.cadastro_auto'::regproc); begin
+  if position('"time"' in f) = 0 then
+    f := replace(f, 'midia, sorteador, status)', 'midia, sorteador, "time", status)');
+    f := replace(f, 'coalesce(c.sorteador, false), ''aprovado'')', 'coalesce(c.sorteador, false), coalesce(c."time", false), ''aprovado'')');
+    execute f;
+  end if;
+end $$;
+
+create or replace function public.pode_temporizador() returns boolean
+language sql stable security definer set search_path to 'public' as $$
+  select coalesce((select papel = 'admin' or "time" from pessoas where id = auth.uid() and status = 'aprovado' and not banco), false)
+      or exists (
+        select 1 from pessoas p
+          join escalas e on e.area = 'staff' and e.data = hoje_sp()
+          cross join lateral jsonb_array_elements(case when jsonb_typeof(e.d->'funcoes') = 'array' then e.d->'funcoes' else '[]' end) f
+          cross join lateral jsonb_array_elements_text(case when jsonb_typeof(f->'pessoas') = 'array' then f->'pessoas' else '[]' end) n
+         where p.id = auth.uid() and p.status = 'aprovado' and not p.banco
+           and norm_nome(f->>'nome') = norm_nome('Gestão de culto') and midia_nome_bate(n, p.apelido, p.nome))
+$$;
+
+revoke execute on function public.temporizador_comando(text,jsonb,integer,text), public.temporizador_estado(), public.temporizador_link(boolean) from public, anon;
+grant execute on function public.temporizador_comando(text,jsonb,integer,text), public.temporizador_estado(), public.temporizador_link(boolean), public.pode_temporizador() to authenticated;
+grant execute on function public.temporizador_tela(text) to anon, authenticated;
+
+-- ===== 2026-11-30-conexoes.sql =====
+-- Aba "Conexões": cartão de cada conexão (logo, dia, horário, local, endereço e até 2 contatos).
+-- Todos veem (inclusive sem login). Edita: administrador ou o LÍDER da própria conexão.
+create table if not exists conexoes_info (
+  conexao text primary key,                       -- id da conexão em config.conexoes (ex.: 'betel')
+  logo text not null default '',
+  dia text not null default '',
+  horario text not null default '',
+  local text not null default '',                 -- ex.: "Na casa da família Silva" / "Nos lares"
+  endereco text not null default '',
+  contatos jsonb not null default '[]',           -- até 2: [{nome, whatsapp}]
+  atualizado_por uuid, atualizado_por_nome text, atualizado_em timestamptz not null default now()
+);
+alter table conexoes_info enable row level security;
+
+create or replace function public.pode_editar_conexao(p_conexao text) returns boolean
+language sql stable security definer set search_path to 'public' as $$
+  select is_admin() or exists (select 1 from pessoas where id = auth.uid() and status = 'aprovado' and not banco
+                                 and papel = 'lider' and conexao = p_conexao)
+$$;
+grant execute on function public.pode_editar_conexao(text) to anon, authenticated;
+
+drop policy if exists conexoes_ler on conexoes_info;
+create policy conexoes_ler on conexoes_info for select to anon, authenticated using (true);
+drop policy if exists conexoes_criar on conexoes_info;
+create policy conexoes_criar on conexoes_info for insert to authenticated with check (pode_editar_conexao(conexao) and sessao_pode_escrever());
+drop policy if exists conexoes_editar on conexoes_info;
+create policy conexoes_editar on conexoes_info for update to authenticated using (pode_editar_conexao(conexao)) with check (pode_editar_conexao(conexao) and sessao_pode_escrever());
+drop policy if exists conexoes_apagar on conexoes_info;
+create policy conexoes_apagar on conexoes_info for delete to authenticated using (is_admin());
+grant select on conexoes_info to anon, authenticated;
+grant insert, update, delete on conexoes_info to authenticated;
+
+-- valida e carimba quem alterou
+create or replace function public.conexoes_info_guarda() returns trigger
+language plpgsql security definer set search_path to 'public' as $$
+declare c jsonb := '[]'; x jsonb;
+begin
+  if not exists (select 1 from config g, jsonb_array_elements(g.d->'conexoes') k where g.id = 'geral' and k->>'id' = new.conexao) then
+    raise exception 'Conexão inválida.'; end if;
+  new.dia := left(trim(new.dia), 40); new.horario := left(trim(new.horario), 40); new.local := left(trim(new.local), 120);
+  new.endereco := left(trim(new.endereco), 200); new.logo := left(trim(new.logo), 500);
+  if jsonb_typeof(new.contatos) <> 'array' then new.contatos := '[]'; end if;
+  for x in select * from jsonb_array_elements(new.contatos) limit 2 loop
+    if trim(coalesce(x->>'nome','')) <> '' or trim(coalesce(x->>'whatsapp','')) <> '' then
+      c := c || jsonb_build_array(jsonb_build_object('nome', left(trim(coalesce(x->>'nome','')), 60), 'whatsapp', left(trim(coalesce(x->>'whatsapp','')), 30)));
+    end if;
+  end loop;
+  new.contatos := c;
+  new.atualizado_por := auth.uid(); new.atualizado_por_nome := notif_nome(auth.uid()); new.atualizado_em := now();
+  return new;
+end $$;
+drop trigger if exists conexoes_info_guarda on conexoes_info;
+create trigger conexoes_info_guarda before insert or update on conexoes_info for each row execute function conexoes_info_guarda();
+
+-- logo: o líder/admin envia para imagens/conexoes/<id>/...
+drop policy if exists img_conexao_enviar on storage.objects;
+create policy img_conexao_enviar on storage.objects for insert to authenticated
+  with check (bucket_id = 'imagens' and (storage.foldername(name))[1] = 'conexoes' and pode_editar_conexao((storage.foldername(name))[2]));
+
+-- ---------- Quadro da Mídia (estilo Trello) com lembretes e notificações (04/12/2026; migração "quadro_midia") ----------
+-- Só quem tem o cargo extra "Mídia Agenda" (pessoas.midia_agenda) e os administradores leem e escrevem.
+
+-- 1) Cargo novo (também no convite por e-mail)
+alter table public.pessoas  add column if not exists midia_agenda boolean not null default false;
+alter table public.convites add column if not exists midia_agenda boolean not null default false;
+
+do $$ declare f text := pg_get_functiondef('public.cadastro_auto'::regproc); begin
+  if position('midia_agenda' in f) = 0 then
+    f := replace(f, 'sorteador, "time", status)', 'sorteador, "time", midia_agenda, status)');
+    f := replace(f, 'coalesce(c."time", false), ''aprovado'')', 'coalesce(c."time", false), coalesce(c.midia_agenda, false), ''aprovado'')');
+    if position('midia_agenda' in f) = 0 then raise exception 'cadastro_auto: não achei onde incluir midia_agenda'; end if;
+    execute f;
+  end if;
+end $$;
+
+create or replace function public.pode_midia_agenda() returns boolean
+language sql stable security definer set search_path to 'public' as $$
+  select coalesce((select papel = 'admin' or midia_agenda from pessoas where id = auth.uid() and status = 'aprovado' and not banco), false)
+$$;
+revoke all on function public.pode_midia_agenda() from public;
+grant execute on function public.pode_midia_agenda() to authenticated;
+
+-- 2) Tabelas
+create table if not exists public.midia_listas (
+  id uuid primary key default gen_random_uuid(),
+  nome text not null check (length(trim(nome)) between 1 and 60),
+  ordem double precision not null default 0,
+  criado_em timestamptz not null default now()
+);
+create table if not exists public.midia_cartoes (
+  id uuid primary key default gen_random_uuid(),
+  lista_id uuid not null references public.midia_listas(id) on delete restrict,
+  titulo text not null check (length(trim(titulo)) between 1 and 200),
+  descricao text not null default '' check (length(descricao) <= 5000),
+  ordem double precision not null default 0,
+  prazo timestamptz,
+  lembrete timestamptz,
+  responsaveis uuid[] not null default '{}',
+  etiquetas text[] not null default '{}',
+  checklist jsonb not null default '[]' check (jsonb_typeof(checklist) = 'array'),
+  concluido boolean not null default false,
+  arquivado boolean not null default false,
+  criado_por uuid default auth.uid(),
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now(),
+  lembrete_enviado boolean not null default false
+);
+create index if not exists midia_cartoes_lista_idx on public.midia_cartoes (lista_id, ordem);
+create index if not exists midia_cartoes_lembrete_idx on public.midia_cartoes (lembrete) where not lembrete_enviado;
+create table if not exists public.midia_comentarios (
+  id uuid primary key default gen_random_uuid(),
+  cartao_id uuid not null references public.midia_cartoes(id) on delete cascade,
+  texto text not null check (length(trim(texto)) between 1 and 2000),
+  por uuid default auth.uid(),
+  por_nome text not null default '',
+  em timestamptz not null default now()
+);
+create index if not exists midia_comentarios_cartao_idx on public.midia_comentarios (cartao_id, em);
+
+insert into public.midia_listas (nome, ordem)
+select v.nome, v.ordem from (values ('A fazer', 10::double precision), ('Fazendo', 20), ('Feito', 30)) v(nome, ordem)
+where not exists (select 1 from public.midia_listas);
+
+-- 3) Permissões (RLS): só pode_midia_agenda(). Colunas: criar qualquer um com o cargo; renomear, reordenar e apagar (vazia) só admin.
+alter table public.midia_listas      enable row level security;
+alter table public.midia_cartoes     enable row level security;
+alter table public.midia_comentarios enable row level security;
+revoke all on public.midia_listas, public.midia_cartoes, public.midia_comentarios from anon;
+grant select, insert, update, delete on public.midia_listas, public.midia_cartoes, public.midia_comentarios to authenticated;
+
+drop policy if exists mlistas_ler on public.midia_listas;
+create policy mlistas_ler on public.midia_listas for select to authenticated using (pode_midia_agenda());
+drop policy if exists mlistas_criar on public.midia_listas;
+create policy mlistas_criar on public.midia_listas for insert to authenticated with check (pode_midia_agenda() and sessao_pode_escrever());
+drop policy if exists mlistas_editar on public.midia_listas;
+create policy mlistas_editar on public.midia_listas for update to authenticated using (is_admin()) with check (is_admin() and sessao_pode_escrever());
+drop policy if exists mlistas_apagar on public.midia_listas;
+create policy mlistas_apagar on public.midia_listas for delete to authenticated
+  using (is_admin() and not exists (select 1 from public.midia_cartoes c where c.lista_id = midia_listas.id));
+
+drop policy if exists mcartoes_ler on public.midia_cartoes;
+create policy mcartoes_ler on public.midia_cartoes for select to authenticated using (pode_midia_agenda());
+drop policy if exists mcartoes_criar on public.midia_cartoes;
+create policy mcartoes_criar on public.midia_cartoes for insert to authenticated with check (pode_midia_agenda() and sessao_pode_escrever());
+drop policy if exists mcartoes_editar on public.midia_cartoes;
+create policy mcartoes_editar on public.midia_cartoes for update to authenticated using (pode_midia_agenda()) with check (pode_midia_agenda() and sessao_pode_escrever());
+drop policy if exists mcartoes_apagar on public.midia_cartoes;
+create policy mcartoes_apagar on public.midia_cartoes for delete to authenticated using (pode_midia_agenda() and sessao_pode_escrever());
+
+drop policy if exists mcom_ler on public.midia_comentarios;
+create policy mcom_ler on public.midia_comentarios for select to authenticated using (pode_midia_agenda());
+drop policy if exists mcom_criar on public.midia_comentarios;
+create policy mcom_criar on public.midia_comentarios for insert to authenticated with check (pode_midia_agenda() and sessao_pode_escrever());
+drop policy if exists mcom_apagar on public.midia_comentarios;
+create policy mcom_apagar on public.midia_comentarios for delete to authenticated using (pode_midia_agenda() and (por = auth.uid() or is_admin()));
+
+-- Quem pode ser responsável: quem tem o cargo Mídia Agenda e os administradores (só nome e apelido).
+create or replace function public.midia_agenda_pessoas() returns table (id uuid, nome text, apelido text)
+language sql stable security definer set search_path to 'public' as $$
+  select p.id, p.nome, coalesce(p.apelido, '') from pessoas p
+   where pode_midia_agenda() and p.status = 'aprovado' and not p.banco and (p.midia_agenda or p.papel = 'admin')
+   order by norm_nome(coalesce(nullif(p.apelido, ''), p.nome))
+$$;
+revoke all on function public.midia_agenda_pessoas() from public;
+grant execute on function public.midia_agenda_pessoas() to authenticated;
+
+-- 4) Gatilhos: carimbos, lembrete, histórico e aviso de responsável
+create or replace function public.midia_cartao_guarda() returns trigger
+language plpgsql security definer set search_path to 'public' as $$
+begin
+  new.titulo := left(trim(new.titulo), 200);
+  new.etiquetas := coalesce((select array_agg(distinct left(trim(e), 30)) from unnest(new.etiquetas) e where trim(e) <> ''), '{}');
+  new.responsaveis := coalesce((select array_agg(distinct r) from unnest(new.responsaveis) r where r is not null), '{}');
+  if tg_op = 'INSERT' then
+    new.criado_por := coalesce(auth.uid(), new.criado_por); new.criado_em := now(); new.lembrete_enviado := false;
+  else
+    new.criado_por := old.criado_por; new.criado_em := old.criado_em;
+    if new.lembrete is distinct from old.lembrete then new.lembrete_enviado := false; end if;
+  end if;
+  new.atualizado_em := now();
+  return new;
+end $$;
+drop trigger if exists midia_cartao_guarda on public.midia_cartoes;
+create trigger midia_cartao_guarda before insert or update on public.midia_cartoes for each row execute function midia_cartao_guarda();
+
+create or replace function public.midia_cartao_depois() returns trigger
+language plpgsql security definer set search_path to 'public' as $$
+declare novos uuid[]; t text := coalesce(new.titulo, old.titulo);
+begin
+  if tg_op = 'DELETE' then
+    insert into historico (acao, tipo, resumo, antes) values ('excluiu', 'quadro', 'Quadro da Mídia: apagou "'||t||'"', to_jsonb(old));
+    return old;
+  end if;
+  if tg_op = 'INSERT' then
+    insert into historico (acao, tipo, resumo, depois) values ('criou', 'quadro',
+      'Quadro da Mídia: criou "'||t||'" em '||coalesce((select nome from midia_listas where id = new.lista_id), '?'), to_jsonb(new));
+    novos := new.responsaveis;
+  else
+    if new.lista_id is distinct from old.lista_id then
+      insert into historico (acao, tipo, resumo) values ('editou', 'quadro', 'Quadro da Mídia: moveu "'||t||'" de '
+        ||coalesce((select nome from midia_listas where id = old.lista_id), '?')||' para '||coalesce((select nome from midia_listas where id = new.lista_id), '?'));
+    end if;
+    if new.concluido and not old.concluido then
+      insert into historico (acao, tipo, resumo) values ('editou', 'quadro', 'Quadro da Mídia: concluiu "'||t||'"');
+    end if;
+    select coalesce(array_agg(r), '{}') into novos from unnest(new.responsaveis) r where not (r = any(old.responsaveis));
+  end if;
+  if cardinality(novos) > 0 then
+    perform notificar('quadro', '📌 Você foi adicionado em: '||t,
+      coalesce('Prazo: '||to_char(new.prazo at time zone 'America/Sao_Paulo', 'DD/MM "às" HH24:MI'), 'Quadro da Mídia'),
+      '/#quadro/'||new.id, novos);
+  end if;
+  return new;
+end $$;
+drop trigger if exists midia_cartao_depois on public.midia_cartoes;
+create trigger midia_cartao_depois after insert or update or delete on public.midia_cartoes for each row execute function midia_cartao_depois();
+
+create or replace function public.midia_comentario_guarda() returns trigger
+language plpgsql security definer set search_path to 'public' as $$
+begin
+  new.por := auth.uid(); new.em := now(); new.texto := left(trim(new.texto), 2000);
+  new.por_nome := coalesce(notif_nome(auth.uid()), '');
+  return new;
+end $$;
+drop trigger if exists midia_comentario_guarda on public.midia_comentarios;
+create trigger midia_comentario_guarda before insert on public.midia_comentarios for each row execute function midia_comentario_guarda();
+
+-- 5) Lembretes (a cada 5 minutos) e resumo dos prazos (todo dia às 8h de Brasília)
+create or replace function public.midia_lembretes() returns int
+language plpgsql security definer set search_path to 'public' as $$
+declare c record; n int := 0;
+begin
+  for c in select * from midia_cartoes
+            where lembrete is not null and lembrete <= now() and not lembrete_enviado and not concluido and not arquivado
+            for update skip locked loop
+    perform notificar('quadro', '⏰ Lembrete: '||c.titulo,
+      coalesce('Prazo: '||to_char(c.prazo at time zone 'America/Sao_Paulo', 'DD/MM "às" HH24:MI'), 'Quadro da Mídia'),
+      '/#quadro/'||c.id,
+      case when cardinality(c.responsaveis) > 0 then c.responsaveis else array[c.criado_por] end);
+    update midia_cartoes set lembrete_enviado = true where id = c.id;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+create or replace function public.midia_resumo_prazos() returns int
+language plpgsql security definer set search_path to 'public' as $$
+declare r record; n int := 0; hoje date := (now() at time zone 'America/Sao_Paulo')::date;
+begin
+  for r in
+    select u,
+           count(*) filter (where (c.prazo at time zone 'America/Sao_Paulo')::date = hoje) as hoje_n,
+           count(*) filter (where c.prazo < now() and (c.prazo at time zone 'America/Sao_Paulo')::date < hoje) as atras_n,
+           string_agg(c.titulo, ' · ' order by c.prazo) as titulos
+      from midia_cartoes c cross join lateral unnest(c.responsaveis) u
+     where not c.concluido and not c.arquivado and c.prazo is not null
+       and (c.prazo at time zone 'America/Sao_Paulo')::date <= hoje
+     group by u
+  loop
+    perform notificar('quadro', '📌 Quadro da Mídia: '
+        ||concat_ws(' · ', case when r.hoje_n > 0 then r.hoje_n||' vence'||case when r.hoje_n > 1 then 'm' else '' end||' hoje' end,
+                           case when r.atras_n > 0 then r.atras_n||' atrasado'||case when r.atras_n > 1 then 's' else '' end end),
+      r.titulos, '/#quadro', array[r.u]);
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.midia_lembretes(), public.midia_resumo_prazos() from public, anon, authenticated;
+
+-- Tempo real entre aparelhos
+do $$ begin
+  begin alter publication supabase_realtime add table public.midia_listas; exception when others then null; end;
+  begin alter publication supabase_realtime add table public.midia_cartoes; exception when others then null; end;
+  begin alter publication supabase_realtime add table public.midia_comentarios; exception when others then null; end;
+end $$;
+
+-- Agendamentos (pg_cron). No teste local não existe: só avisa.
+do $$ begin
+  create extension if not exists pg_cron;
+  perform cron.unschedule(jobid) from cron.job where jobname in ('midia-lembretes', 'midia-resumo-prazos');
+  perform cron.schedule('midia-lembretes', '*/5 * * * *', 'select public.midia_lembretes()');
+  perform cron.schedule('midia-resumo-prazos', '0 11 * * *', 'select public.midia_resumo_prazos()'); -- 11h UTC = 8h em Brasília
+exception when others then raise notice 'pg_cron indisponível: %', sqlerrm;
+end $$;
