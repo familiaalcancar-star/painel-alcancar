@@ -12,8 +12,8 @@ const T = {
     {id:U.betel, aprovado_em:new Date(Date.now()-2700e3).toISOString(), email:'betel@x', nome:'Líder Betel', apelido:'', whatsapp:'11911111111', conexao:'betel', papel:'lider', gestao:false, ministro:false, avisos:true},
     {id:U.flechas, email:'flechas@x', nome:'Org Flechas', apelido:'', whatsapp:'11922222222', conexao:'flechas', papel:'organizacao', gestao:false, ministro:false, avisos:false},
     {id:U.gestao, email:'gestao@x', nome:'Gestora Silva', apelido:'', whatsapp:'11933333333', conexao:null, papel:'leitura', gestao:true, ministro:false, avisos:false},
-    {id:U.midia, email:'midia@x', nome:'Ana Projeção Silva', apelido:'Ana', whatsapp:'11955555555', conexao:null, papel:'leitura', gestao:false, ministro:false, avisos:false, midia:true},
-    {id:U.midia2, email:'midia2@x', nome:'Bruno Apoio Souza', apelido:'Bruno', whatsapp:'11966666666', conexao:null, papel:'leitura', gestao:false, ministro:false, avisos:false, midia:true},
+    {id:U.midia, email:'midia@x', nome:'Ana Projeção Silva', apelido:'Ana', whatsapp:'11955555555', conexao:null, papel:'leitura', gestao:false, ministro:false, avisos:false, midia:true, midia_agenda:true},
+    {id:U.midia2, email:'midia2@x', nome:'Bruno Apoio Souza', apelido:'Bruno', whatsapp:'11966666666', conexao:null, papel:'leitura', gestao:false, ministro:false, avisos:false, midia:true, midia_agenda:true},
     {id:U.escala, email:'escala@x', nome:'Paula Escala', apelido:'Paulinha', whatsapp:'11944444444', conexao:null, papel:'leitura', gestao:false, ministro:false, avisos:false, escala:true}],
   cadastros:[{id:'00000000-0000-0000-0000-0000000000d7', email:'pendente@x', nome:'Maria Pendente', apelido:'Mari', whatsapp:'11977777777', conexao:'shalom', papel:'auxiliar', em:'2026-10-26T10:00:00Z'}],
   acessos:[{id:'00000000-0000-0000-0000-0000000000d7', email:'pendente@x'}],
@@ -21,6 +21,11 @@ const T = {
   avisos: D.avisos.map(x => { const {id, ...d} = x; return {id, d, autor:null, criado_em:d.criadoEm}; }),
   eventos: D.eventos.map(x => { const {id, ...d} = x; return {id, d, autor:null}; }),
   checkin_marcas:[], historico:[], convites:[], checklist_marcas:[],
+  midia_listas:[{id:'ml-1', nome:'A fazer', ordem:1}, {id:'ml-2', nome:'Fazendo', ordem:2}, {id:'ml-3', nome:'Feito', ordem:3}],
+  midia_cartoes:[{id:'mc-1', lista_id:'ml-1', titulo:'Arte do culto de Natal', descricao:'Usar as cores da logo.', ordem:1, prazo:new Date(Date.now()-864e5).toISOString(), lembrete:null, responsaveis:[U.midia], etiquetas:['Arte'], checklist:[{t:'Rascunho', ok:true}, {t:'Aprovação do pastor', ok:false}], concluido:false, arquivado:false},
+    {id:'mc-2', lista_id:'ml-1', titulo:'Vídeo de avisos', descricao:null, ordem:2, prazo:null, lembrete:null, responsaveis:[U.midia2], etiquetas:['Vídeo'], checklist:[], concluido:false, arquivado:false},
+    {id:'mc-3', lista_id:'ml-2', titulo:'Stories do Desperta', descricao:null, ordem:1, prazo:new Date(Date.now()+3*3600e3).toISOString(), lembrete:null, responsaveis:[], etiquetas:[], checklist:[], concluido:false, arquivado:false}],
+  midia_comentarios:[{id:'mm-1', cartao_id:'mc-1', texto:'Já comecei o rascunho.', por:U.midia, por_nome:'Ana', em:new Date(Date.now()-7200e3).toISOString()}],
   checkin_itens:[['Crachá',null,10],['Colete',null,20],['Rádio',6,30],['Bastão de luz',null,40],['Guarda-chuva',null,50]].map(([nome, estoque, ordem]) => ({nome, estoque, ordem, ativo:true})),
   checklist_itens:[['Bloco 1 – Backgrounds','Wallpaper (tela de descanso)'],['Bloco 1 – Backgrounds','Fundo da letra das músicas'],['Bloco 2 – Cronômetro','Conferir se está no horário correto']].map(([bloco, texto], k) => ({id:'it'+k, funcao:'Projeção', bloco, texto, ordem:(k+1)*10, ativo:true})).concat([['Bloco 1 – Luzes da plataforma','Luz amarela direcionada à plataforma'],['Bloco 2 – Luzes da mídia','Teto – esquerda']].map(([bloco, texto], k) => ({id:'ap'+k, funcao:'Apoio', bloco, texto, ordem:(k+1)*10, ativo:true})))
     .concat(['Projeção','Câmera','Storymaker','Apoio'].flatMap(f => [{id:'or-ini-'+f, funcao:f, bloco:'Início', texto:'Oração inicial', ordem:0, ativo:true, destaque:true}, {id:'or-fim-'+f, funcao:f, bloco:'Encerramento', texto:'Oração final', ordem:1000, ativo:true, destaque:true}]))
@@ -96,6 +101,8 @@ class Q {
         if (this.t === 'checklist_marcas') { const eu = T.pessoas.find(p => sessao && p.id===sessao.user.id) || {}; Object.assign(n, {por:sessao && sessao.user.id, por_nome: eu.apelido || String(eu.nome||'').split(' ')[0], em:agora}); }
         if (this.t === 'checklist_itens' && !n.id) { n.id = 'i'+Date.now()+Math.random().toString(36).slice(2,6); n.ativo = n.ativo !== false; }
         if (this.t === 'chat') { n.id = 'm'+Date.now(); n.por = sessao && sessao.user.id; n.em = agora; }
+        if (this.t === 'midia_comentarios') { const eu = T.pessoas.find(p => sessao && p.id===sessao.user.id) || {}; Object.assign(n, {por:sessao && sessao.user.id, por_nome: eu.apelido || String(eu.nome||'').split(' ')[0], em:agora}); }
+        if (this.t === 'midia_cartoes' && i < 0) Object.entries({descricao:null, prazo:null, lembrete:null, responsaveis:[], etiquetas:[], checklist:[], concluido:false, arquivado:false}).forEach(([k, v]) => { if (!(k in n)) n[k] = v; });
         derivados(this.t, n);
         if (i >= 0) tab[i] = {...tab[i], ...n}; else tab.push(n);
       }
@@ -107,7 +114,7 @@ class Q {
     let l = tab.filter(casa).map(r => JSON.parse(JSON.stringify(r)));
     if (this.ord) { const [k, asc] = this.ord; l.sort((a,b) => String(a[k]??'').localeCompare(String(b[k]??'')) * (asc?1:-1)); }
     l = l.slice(this.ini || 0, (this.ini || 0) + this.lim);
-    if (['pessoas','cadastros','config_privada','checkin_marcas','historico','acessos','chat'].includes(this.t) && !sessao) l = [];
+    if (['pessoas','cadastros','config_privada','checkin_marcas','historico','acessos','chat','midia_listas','midia_cartoes','midia_comentarios'].includes(this.t) && !sessao) l = [];
     return {data: this.um ? (l[0] || null) : l, error:null};
   }
   then(ok, err){ return new Promise(r => setTimeout(r, 15)).then(() => this.exec()).then(ok, err); }
@@ -170,6 +177,8 @@ window.supabase = { createClient: () => ({
     : n === 'sorteio_reincluir_todos' ? (() => { let k = 0; (T.sorteios||[]).forEach(s => { if (s.evento === args.p_evento && s.status !== 'liberado') { s.status = 'liberado'; k++; } }); return {data:k, error:null}; })()
     : n === 'checklist_confirmar' ? (() => { const m = T.checklist_marcas.find(q => q.data === args.p_data && q.culto === args.p_culto && q.item === args.p_item); if (!m) return {data:null, error:{message:'Item ainda não marcado.'}};
         const eu = T.pessoas.find(p => sessao && p.id===sessao.user.id) || {}; if (m.por !== sessao.user.id && !m.confirmado_por) Object.assign(m, {confirmado_por:sessao.user.id, confirmado_nome: eu.apelido || String(eu.nome||'').split(' ')[0], confirmado_em:new Date().toISOString()}); return {data:null, error:null}; })()
+    : n === 'midia_agenda_pessoas' ? {data: T.pessoas.filter(p => (p.status || 'aprovado') === 'aprovado' && !p.banco && (p.papel === 'admin' || p.midia_agenda)).map(p => ({id:p.id, nome:p.nome, apelido:p.apelido})), error:null}
+    : n === 'pode_midia_agenda' ? {data: !!T.pessoas.find(p => sessao && p.id === sessao.user.id && (p.papel === 'admin' || p.midia_agenda)), error:null}
     : n === 've_checklist' ? (() => { const eu = T.pessoas.find(p => sessao && p.id === sessao.user.id && (p.status || 'aprovado') === 'aprovado' && !p.banco); if (!eu) return {data:false, error:null};
         const nn = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim(), h = new Date().toLocaleDateString('en-CA', {timeZone:'America/Sao_Paulo'});
         const fim = new Date(new Date(h + 'T12:00:00Z').getTime() + 7 * 864e5).toISOString().slice(0,10);
