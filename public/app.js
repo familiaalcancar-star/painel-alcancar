@@ -1030,21 +1030,139 @@ function blocoSobre(){
 
 /* ---------- ESCALA (mês) ---------- */
 function mesLabel(){ return new Date(S.mes+'-15T12:00:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'}); }
+/* ---------- ESCALA AGRUPADA POR DIA + FILTRO ---------- */
+// Um card por dia (cultos extras no próprio dia). Fechado: resumo da Direção e do Super Kids por culto.
+// Aberto: abas Manhã/Noite e as áreas na ordem de sempre; tocar numa área abre o mesmo detalhe de antes.
+// Filtro (🔍 Filtrar): por conexão ou por pessoa, num período de até 4 meses (padrão: o mês mostrado).
+const EF = {aberto:false, tipo:'conexao', con:'', q:'', de:'', ate:'', ativo:false, lista:null, carregando:false, erro:''};
+const DIA_KEY = 'escDiaAberto';
+function diaAbertoInicial(){ let v = null; try { v = localStorage.getItem(DIA_KEY); } catch(e){}
+  if (v === '-') return null; return v && v >= hoje() ? v : proxCulto(); }
+function guardarDiaAberto(d){ S.diaAberto = d; try { localStorage.setItem(DIA_KEY, d || '-'); } catch(e){} }
+const diaCurto = d => { const w = new Date(d+'T12:00:00').toLocaleDateString('pt-BR', {weekday:'short'}).replace('.', ''); return w.charAt(0).toUpperCase() + w.slice(1) + ' · ' + dataBR(d).slice(0,5); };
+const efMes = () => { const [yy, mm] = S.mes.split('-').map(Number); return {de:S.mes+'-01', ate:isoLocal(new Date(yy, mm, 0))}; };
+// Texto da célula (o mesmo da tabela antiga): conexões, nomes, "Equipe (n)" ou a observação.
+function txtCelula(lista, c, a){
+  const x = escalaDe(lista, c.data, c.culto, a.id); let txt;
+  if (a.porConexao) txt = conexoesTxt(x);
+  else { const ps = x ? (x.funcoes||[]).flatMap(f => f.pessoas||[]) : []; txt = ps.length ? (a.funcoes.length===1 && ps.length<=2 ? ps.join(' e ') : 'Equipe ('+ps.length+')') : ''; }
+  if (!txt && x && x.obs) txt = x.obs;
+  if (!veEquipes() && !a.porConexao) txt = x && x.qtd ? 'Equipe escalada' : (x && x.obs) || '';
+  return txt;
+}
+function efBate(){
+  if (EF.tipo === 'conexao') return x => conexoesDe(x).includes(EF.con);
+  const wq = palavras(EF.q), pes = bePessoa(EF.q);
+  const bate = n => { const wn = palavras(n); return wn.length && (wq.every(w => wn.includes(w)) || (pes && midiaNomeBate(n, pes))); };
+  return x => (x.funcoes||[]).some(f => (f.pessoas||[]).some(bate));
+}
+function escDias(){
+  const ativo = EF.ativo && EF.lista, src = ativo ? EF.lista : S.mesEsc;
+  const de = ativo ? EF.de : S.mes+'-01', ate = ativo ? EF.ate : efMes().ate;
+  let cs = listaCultos(de, ate, src); const hl = {};
+  if (ativo) { const b = efBate();
+    cs.forEach(c => { const s = new Set(src.filter(x => x.data === c.data && x.culto === c.culto && b(x)).map(x => x.area)); if (s.size) hl[c.data+'|'+c.culto] = s; });
+    cs = cs.filter(c => hl[c.data+'|'+c.culto]); }
+  const dias = []; cs.forEach(c => { let g = dias.find(d => d.data === c.data); if (!g) dias.push(g = {data:c.data, cultos:[]}); g.cultos.push(c); });
+  return {dias, hl, src};
+}
+function cardDia(g, hl, src){
+  const d = g.data, aberto = S.diaAberto === d;
+  const especiais = [...new Set([...g.cultos.map(c => cultoInfo(c.culto, d, src)).filter(ci => ci.especial).map(ci => ci.nome),
+    ...src.filter(x => x.data === d && x.obs && String(x.obs).trim()).map(x => String(x.obs).trim())])];
+  const rotC = c => { const ci = cultoInfo(c.culto, d, src); return (ci.noite ? '🌙 ' : '☀️ ') + ci.nome + (ci.hora ? ' ' + ci.hora : ''); };
+  const dir = areas().find(a => a.id === 'direcao'), sk = areas().find(a => a.id === 'superkids');
+  let h = '<section class="card dia'+(aberto ? ' aberto' : '')+(d === hoje() ? ' hoje' : '')+(d < hoje() ? ' passou' : '')+'" id="dia-'+d+'">'
+    + '<button type="button" class="dia-h" data-dia-abrir="'+d+'" aria-expanded="'+aberto+'"><span class="dia-t">'+esc(diaCurto(d))+'</span>'
+    + (d === hoje() ? '<span class="tag">hoje</span>' : '')
+    + especiais.map(t => '<span class="tag tag-sub dia-obs" title="'+esc(t)+'">'+esc(t)+'</span>').join('')
+    + '<span class="chev" aria-hidden="true">'+(aberto ? '⌃' : '⌄')+'</span></button>';
+  if (!aberto) {
+    h += '<button type="button" class="dia-res" data-dia-abrir="'+d+'" tabindex="-1" aria-hidden="true">' + g.cultos.map(c => { const ci = cultoInfo(c.culto, d, src), k = hl[d+'|'+c.culto];
+      const partes = [dir, sk].filter(Boolean).map(a => { const t = conexoesTxt(escalaDe(src, d, c.culto, a.id)); return t ? '<span'+(k && k.has(a.id) ? ' class="hl-t"' : '')+'>'+esc(a.id === 'direcao' ? 'Direção' : a.nome)+': <b>'+esc(t)+'</b></span>' : ''; }).filter(Boolean);
+      const extra = k ? [...k].filter(id => id !== 'direcao' && id !== 'superkids').map(id => '<span class="hl-t">'+esc(areaInfo(id).nome)+'</span>') : [];
+      return '<span class="dia-lin"><span class="dia-cul '+(ci.noite ? 'noite' : 'manha')+(k ? ' hl' : '')+'">'+esc(rotC(c))+'</span>'+(partes.concat(extra).join(' · ') || '<span class="pend">A definir</span>')+'</span>'; }).join('') + '</button>';
+    return h + '</section>';
+  }
+  const ord = g.cultos.map(c => c.culto); let sel = (S.diaCulto || {})[d];
+  if (!ord.includes(sel)) { const comHl = g.cultos.find(c => hl[d+'|'+c.culto]); const naoPassou = g.cultos.find(c => !horaPassou(d, cultoInfo(c.culto, d, src).hora));
+    sel = (comHl || naoPassou || g.cultos[0]).culto; }
+  const c = g.cultos.find(x => x.culto === sel), k = hl[d+'|'+sel];
+  h += '<div class="dia-abas" role="tablist">' + g.cultos.map(x => { const ci = cultoInfo(x.culto, d, src);
+    return '<button type="button" role="tab" class="dia-aba '+(ci.noite ? 'noite' : 'manha')+(hl[d+'|'+x.culto] ? ' hl' : '')+'" data-dia-culto="'+d+'|'+esc(x.culto)+'" aria-selected="'+(x.culto === sel)+'">'+esc(rotC(x))+'</button>'; }).join('') + '</div>';
+  h += '<div class="dia-areas" role="tabpanel">' + areas().map(a => { const txt = txtCelula(src, c, a), alvo = k && k.has(a.id);
+    const inner = '<span class="an">'+esc(a.nome)+'</span><span class="ac'+(txt ? '' : ' pend')+'">'+esc(txt || 'A definir')+'</span>';
+    return veEquipes() ? '<button type="button" class="dia-area'+(alvo ? ' hl' : '')+'" data-det="'+d+'|'+esc(c.culto)+'|'+esc(a.id)+'">'+inner+'<span class="chev" aria-hidden="true">›</span></button>'
+      : '<div class="dia-area fechada'+(alvo ? ' hl' : '')+'">'+inner+'</div>'; }).join('') + '</div>';
+  if (temGestao()) h += '<div class="dia-ck"><span class="meta">Check-in:</span><button class="btn ghost small" data-ck-pdf="'+d+'|'+esc(c.culto)+'">Baixar PDF</button><button class="btn ghost small" data-ck-xls="'+d+'|'+esc(c.culto)+'">Baixar Excel</button></div>';
+  return h + '</section>';
+}
+function painelFiltro(){
+  const pessoaOk = veEquipes(); if (!pessoaOk) EF.tipo = 'conexao';
+  if (!EF.de) { const m = efMes(); EF.de = m.de; EF.ate = m.ate; }
+  return '<form class="card ef-form" data-ef-form>'
+    + (pessoaOk ? '<div class="chips" role="radiogroup" aria-label="Filtrar por"><label class="chip"><input type="radio" name="tipo" value="conexao"'+(EF.tipo==='conexao'?' checked':'')+'> 🏠 Conexão</label><label class="chip"><input type="radio" name="tipo" value="pessoa"'+(EF.tipo==='pessoa'?' checked':'')+'> 👤 Pessoa</label></div>' : '')
+    + (EF.tipo === 'pessoa'
+      ? '<label class="f" for="efQ">Nome</label><input class="inp" id="efQ" name="q" list="dlPessoas" autocomplete="off" placeholder="Comece a digitar o nome…" value="'+esc(EF.q)+'">'+listaPessoasEscala()
+      : '<label class="f" for="efC">Conexão</label><select class="inp" id="efC" name="con"><option value="">Escolha…</option>'+opts(conexoes(), EF.con)+'</select>')
+    + '<div class="row"><div><label class="f" for="efDe">De</label><input class="inp" id="efDe" name="de" type="date" value="'+esc(EF.de)+'"></div><div><label class="f" for="efAte">Até</label><input class="inp" id="efAte" name="ate" type="date" value="'+esc(EF.ate)+'"></div></div>'
+    + '<p class="hint">Período de até 4 meses.</p>' + (EF.erro ? '<div class="notice">'+esc(EF.erro)+'</div>' : '')
+    + '<div class="end">'+(EF.ativo ? '<button type="button" class="btn ghost" data-ef-limpar>Limpar filtro</button>' : '')+'<button type="submit" class="btn">Filtrar</button></div></form>';
+}
+function viewEscalaDias(bar, exp){
+  if (S.diaAberto === undefined) S.diaAberto = diaAbertoInicial();
+  const rot = EF.tipo === 'pessoa' ? '👤 '+((bePessoa(EF.q) || {}).nome || EF.q) : '🏠 '+conexaoNome(EF.con);
+  let h = bar + '<div class="bar ef-bar"><button class="btn ghost small'+(EF.ativo ? ' ef-on' : '')+'" data-ef-abrir aria-expanded="'+EF.aberto+'">🔍 Filtrar'+(EF.ativo ? ' ✓' : '')+'</button>'
+    + (EF.ativo ? '<span class="ef-resumo">'+esc(rot)+' · '+esc(dataBR(EF.de).slice(0,5))+' a '+esc(dataBR(EF.ate))+'</span><button class="btn ghost small" data-ef-limpar>Limpar filtro</button>' : '') + '</div>';
+  if (EF.aberto) h += painelFiltro();
+  if (EF.carregando) return h + '<div class="empty">Filtrando…</div>' + exp;
+  const {dias, hl, src} = escDias();
+  if (!dias.length) return h + '<div class="empty">'+(EF.ativo ? 'Nada encontrado para '+esc(rot)+' de '+esc(dataBR(EF.de))+' a '+esc(dataBR(EF.ate))+'.' : 'Nenhum culto em '+esc(mesLabel())+'.')+'</div>' + exp;
+  if (EF.ativo) h += '<p class="meta ef-n">'+dias.length+' dia'+(dias.length === 1 ? '' : 's')+' encontrado'+(dias.length === 1 ? '' : 's')+'</p>';
+  return h + '<div class="dias">' + dias.map(g => cardDia(g, hl, src)).join('') + '</div>'
+    + '<p class="hint">'+(veEquipes() ? 'Toque no dia para abrir e numa área para ver quem está escalado em cada função.' : 'Para ver quem vai servir, toque em <b>Entrar</b> (só para cadastrados aprovados).')+'</p>' + exp;
+}
+async function efCarregar(){
+  EF.carregando = true; render();
+  const de = EF.de, ate = EF.ate, l = linhas(await lerEscalas(de, ate, 2000));
+  if (de === EF.de && ate === EF.ate) { EF.lista = l; EF.carregando = false; }
+  const {dias} = escDias(); if (dias.length && !dias.some(g => g.data === S.diaAberto)) S.diaAberto = dias[0].data;
+  render();
+}
+document.addEventListener('submit', e => { const f = e.target.closest('[data-ef-form]'); if (!f) return; e.preventDefault(); const fd = new FormData(f);
+  EF.tipo = veEquipes() ? String(fd.get('tipo') || EF.tipo) : 'conexao'; EF.q = String(fd.get('q') || '').trim(); EF.con = String(fd.get('con') || '');
+  const de = String(fd.get('de') || ''), ate = String(fd.get('ate') || ''); EF.erro = '';
+  if (!de || !ate) EF.erro = 'Escolha as datas De e Até.';
+  else if (ate < de) EF.erro = 'A data "Até" precisa ser depois de "De".';
+  else if (Math.round((new Date(ate+'T12:00:00') - new Date(de+'T12:00:00')) / 864e5) > BUSCA_MAX_DIAS) EF.erro = 'Escolha um período de até 4 meses.';
+  else if (EF.tipo === 'pessoa' && !palavras(EF.q).length) EF.erro = 'Digite o nome da pessoa.';
+  else if (EF.tipo === 'conexao' && !EF.con) EF.erro = 'Escolha a conexão.';
+  EF.de = de || EF.de; EF.ate = ate || EF.ate;
+  if (EF.erro) { render(); return; }
+  EF.ativo = true; EF.aberto = false; S.filtro = EF.tipo === 'conexao' ? EF.con : 'todas'; efCarregar(); });
+document.addEventListener('change', e => { const r = e.target.closest && e.target.closest('[data-ef-form] input[name=tipo]'); if (!r) return;
+  const f = r.closest('form'); EF.de = f.querySelector('[name=de]').value || EF.de; EF.ate = f.querySelector('[name=ate]').value || EF.ate; EF.tipo = r.value; EF.erro = ''; render(); });
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t || S.tab !== 'escala') return; const ds = t.dataset;
+  if ('efAbrir' in ds) { EF.aberto = !EF.aberto; EF.erro = ''; if (EF.aberto && !EF.ativo) { const m = efMes(); EF.de = m.de; EF.ate = m.ate; } render(); return; }
+  if ('efLimpar' in ds) { Object.assign(EF, {ativo:false, lista:null, erro:'', aberto:false, q:'', con:''}); const m = efMes(); EF.de = m.de; EF.ate = m.ate; S.filtro = 'todas'; render(); return; }
+  if (ds.diaAbrir) { guardarDiaAberto(S.diaAberto === ds.diaAbrir ? null : ds.diaAbrir); render();
+    if (S.diaAberto) requestAnimationFrame(() => { const el = document.getElementById('dia-'+S.diaAberto); if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({block:'start'}); }); return; }
+  if (ds.diaCulto) { const [d, c] = ds.diaCulto.split('|'); S.diaCulto = {...(S.diaCulto || {}), [d]:c}; render(); requestAnimationFrame(() => { const b = document.querySelector('[data-dia-culto="'+ds.diaCulto+'"]'); if (b) b.focus(); }); return; }
+  // Mudou de mês com o filtro ligado: o período passa a ser o novo mês (o filtro continua).
+  if (ds.mes && EF.ativo) { setTimeout(() => { const m = efMes(); EF.de = m.de; EF.ate = m.ate; efCarregar(); }, 0); return; } // depois do S.mes mudar
+  if ('voltar' in ds && S.diaAberto) requestAnimationFrame(() => { const el = document.getElementById('dia-'+S.diaAberto); if (el) el.scrollIntoView({block:'start'}); });
+});
 function viewEscala(){
   if (S.det) return viewDetalhe();
   const bar = '<div class="bar"><div class="month"><button class="icon-btn" data-mes="-1" aria-label="Mês anterior">‹</button><strong>'+esc(mesLabel())+'</strong><button class="icon-btn" data-mes="1" aria-label="Próximo mês">›</button></div>'
     + '<span style="flex:1"></span>' + (isAdm() ? '<button class="btn ghost" data-importar>Importar escala</button><button class="btn" data-esc-novo>+ Culto extra</button>' : '') + '</div>';
-  const chips = '<div class="chips" role="group" aria-label="Filtrar por conexão">' + [{id:'todas',nome:'Todas'}, ...conexoes()].map(c =>
-    '<button class="chip" data-filtro="'+esc(c.id)+'" aria-pressed="'+(S.filtro===c.id)+'">'+esc(c.nome)+'</button>').join('') + '</div>';
   if (!S.perDe) { const [yy,mm] = S.mes.split('-').map(Number); S.perDe = S.mes+'-01'; S.perAte = isoLocal(new Date(yy, mm+2, 0)); }
   const exp = !podeExportar() ? '' : '<h2 class="section-title">Exportar</h2><div class="card"><div class="meta">Deste mês</div><div class="bar" style="margin:8px 0 0"><button class="btn ghost small" data-exp="csv">Planilha do mês</button>'+(temGestao()?'<button class="btn ghost small" data-exp="ficha">Check-in do mês</button>':'')+'</div>'
     + '<div class="meta" style="margin-top:18px">Planilha personalizada</div><div class="row"><div><label class="f" for="xDe">De</label><input class="inp" id="xDe" type="date" value="'+esc(S.perDe)+'"></div><div><label class="f" for="xAte">Até</label><input class="inp" id="xAte" type="date" value="'+esc(S.perAte)+'"></div></div>'
     + '<label class="f" for="xTipo">O que exportar</label><select class="inp" id="xTipo">'+opts(temGestao() ? [{id:'escala',nome:'Planilha da escala'},{id:'checkin',nome:'Check-in (com assinaturas)'}] : [{id:'escala',nome:'Planilha da escala'}], temGestao() ? (S.perTipo||'escala') : 'escala')+'</select>'
     + '<div class="bar" style="margin:12px 0 0"><button class="btn small" data-per="xlsx">Baixar Excel</button><button class="btn ghost small" data-per="pdf">Baixar PDF</button></div><p class="hint">Escolha qualquer período, por exemplo de novembro a março. O filtro de conexão lá de cima também vale aqui.</p></div>';
-  const lista = listaCultos(S.mes+'-01', S.mes+'-31', S.mesEsc).filter(c => c.data.slice(0,7)===S.mes);
-  const visiveis = S.filtro==='todas' ? lista : lista.filter(c => S.mesEsc.some(x => x.data===c.data && x.culto===c.culto && conexoesDe(x).includes(S.filtro)));
-  if (!visiveis.length) return bar + chips + '<div class="empty">Nenhum culto em '+esc(mesLabel())+(S.filtro!=='todas'?' com a conexão '+esc(conexaoNome(S.filtro)):'')+'.</div>' + exp;
-  return bar + chips + tabelaEscala(visiveis) + exp;
+  return viewEscalaDias(bar, exp);
 }
 document.addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
