@@ -980,22 +980,42 @@ function proxEvento(){
     .filter(x => !(x.d === hoje() && x.e.data === hoje() && horaPassou(x.d, x.e.hora)))
     .sort((a, b) => a.d.localeCompare(b.d) || String(a.e.hora||'').localeCompare(String(b.e.hora||'')))[0] || null;
 }
-function cardProximo(lista, p){
-  const ev = proxEvento();
-  if (ev && (!p || ev.d < p)) { const e = ev.e;
-    return '<section class="hero prox" aria-label="Próximo evento"><div class="when">'+(ev.d === hoje() ? 'Hoje' : 'Próximo evento')+'</div><h2>'+esc(maiusc1(fmtDia(ev.d)))+'</h2>'
+// Linha do tempo da Início: dias de culto e eventos (evento no mesmo dia de culto entra no card do culto).
+// Abre sempre no mais próximo; as setas ‹ › andam pelos seguintes (a posição não fica salva: ao entrar ou atualizar, volta ao primeiro).
+const PX = {i:0};
+function proxItens(lista){
+  const dias = [...new Set(lista.map(c => c.data))].map(d => ({tipo:'culto', d}));
+  const fimEv = e => [e.dataFim, ...(e.dias || []), e.data].filter(Boolean).sort().pop();
+  const evs = S.eventos.filter(e => e.data && fimEv(e) >= hoje()).map(e => ({tipo:'ev', e, d: e.data >= hoje() ? e.data : hoje()}))
+    .filter(x => !(x.d === hoje() && x.e.data === hoje() && horaPassou(x.d, x.e.hora)))
+    .filter(x => !dias.some(c => c.d === x.d || (x.e.dias || []).includes(c.d) && c.d === x.d));
+  return [...dias, ...evs].sort((a, b) => a.d.localeCompare(b.d) || (a.tipo === 'culto' ? -1 : 1) || String((a.e||{}).hora||'').localeCompare(String((b.e||{}).hora||'')));
+}
+const nrmT = t => semAcento(String(t||'')).replace(/[^a-z0-9]+/g, ' ').trim();
+function cardProximo(lista){
+  const itens = proxItens(lista);
+  if (!itens.length) return '<div class="empty">Nenhum culto programado. Confira os dias de culto em Ajustes.</div>';
+  PX.i = Math.max(0, Math.min(PX.i, itens.length - 1)); const it = itens[PX.i], p = it.d;
+  const rot = PX.i === 0 ? (p === hoje() ? 'Hoje' : (it.tipo === 'ev' ? 'Próximo evento' : 'Próximo culto')) : (p === hoje() ? 'Hoje' : (it.tipo === 'ev' ? 'Evento' : 'Culto'));
+  const nav = '<div class="prox-nav"><button class="icon-btn" data-px="-1" aria-label="Anterior"'+(PX.i ? '' : ' disabled')+'>‹</button>'
+    + '<div class="when">'+rot+'<span class="prox-n">'+(PX.i+1)+' de '+itens.length+'</span></div>'
+    + '<button class="icon-btn" data-px="1" aria-label="Seguinte"'+(PX.i < itens.length-1 ? '' : ' disabled')+'>›</button></div>';
+  if (it.tipo === 'ev') { const e = it.e;
+    return '<section class="hero prox" aria-label="'+rot+'">'+nav+'<h2>'+esc(maiusc1(fmtDia(p)))+'</h2>'
       + (e.hora ? '<div class="prox-hora">🕒 '+esc(e.hora)+'</div>' : '') + '<p class="prox-nome">'+esc(e.titulo || 'Evento')+'</p>' + (e.local ? '<p class="meta">📍 '+esc(e.local)+'</p>' : '')
       + '<div class="prox-bts"><a class="btn ghost" href="'+esc(mapaDe(e.local))+'" target="_blank" rel="noopener">📍 Como chegar</a><button class="btn" data-abrir="ev|'+esc(e.id)+'">Ver evento ›</button></div></section>'; }
-  if (!p) return '<div class="empty">Nenhum culto programado. Confira os dias de culto em Ajustes.</div>';
   const cs = lista.filter(c => c.data === p);
   const horas = cs.map(c => { const ci = cultoInfo(c.culto, p); return (ci.noite ? '🌙 ' : '☀️ ') + (ci.especial ? ci.nome + ' ' : '') + (ci.hora || ''); }).join(' · ');
-  const esp = [...new Set([...S.eventos.filter(e => e.data === p || (e.dias || []).includes(p)).map(e => e.titulo),
-    ...S.prox.filter(x => x.data === p && x.obs && String(x.obs).trim()).map(x => String(x.obs).trim())].filter(Boolean))];
-  return '<section class="hero prox" aria-label="Próximo culto"><div class="when">'+(p === hoje() ? 'Hoje' : 'Próximo culto')+'</div><h2>'+esc(maiusc1(fmtDia(p)))+'</h2>'
+  // Títulos especiais (evento do dia e observações da escala), sem repetir o mesmo texto.
+  const esp = []; [...S.eventos.filter(e => e.data === p || (e.dias || []).includes(p)).map(e => e.titulo),
+    ...S.prox.filter(x => x.data === p && x.obs && String(x.obs).trim()).map(x => String(x.obs).trim())].filter(Boolean)
+    .forEach(t => { const n = nrmT(t); if (!esp.some(o => { const m = nrmT(o); return m === n || n.startsWith(m) || m.startsWith(n); })) esp.push(t); });
+  return '<section class="hero prox" aria-label="'+rot+'">'+nav+'<h2>'+esc(maiusc1(fmtDia(p)))+'</h2>'
     + '<div class="prox-hora">'+esc(horas)+'</div>' + esp.map(t => '<p class="prox-nome">✨ '+esc(t)+'</p>').join('')
     + '<div class="prox-bts"><a class="btn ghost" href="'+esc(mapaDe(''))+'" target="_blank" rel="noopener">📍 Como chegar</a><button class="btn" data-ver-escala="'+p+'">Ver escala ›</button></div>'
     + botoesDia(p) + '</section>';
 }
+document.addEventListener('click', e => { const b = e.target.closest('[data-px]'); if (!b) return; PX.i += Number(b.dataset.px); render(); });
 const blocoSlogan = () => '<section class="slogan" aria-label="Refaça tua história"><span class="sl-pill">Família Alcançar</span><h2>Refaça<br>tua<br><span class="sl-dest">história</span></h2><p>Uma igreja que alcança, ama, discipula, treina e envia. Venha fazer parte da nossa história.</p></section>';
 document.addEventListener('click', e => { const b = e.target.closest('[data-ver-escala]'); if (!b) return; const d = b.dataset.verEscala;
   S.tab = 'escala'; S.det = null; if (S.mes !== d.slice(0,7)) { S.mes = d.slice(0,7); S.mesEsc = []; assinarMes(); }
@@ -1007,7 +1027,7 @@ function viewInicio(){
   const datas = [...new Set(lista.map(c=>c.data))].slice(0, 2);
   let html = cardCadastro() + cardPush() + cardMeuProximo();
   if (isAdm() && pendentes().length) { const n = pendentes().length; html = '<button class="card pend" data-go="ajustes"><span>🔔 <b>'+n+' cadastro'+(n>1?'s':'')+' aguardando aprovação</b></span><span class="meta">Revisar ›</span></button>' + html; }
-  html += cardProximo(lista, datas[0]) + blocoSlogan();
+  html += cardProximo(lista) + blocoSlogan();
   const evs = S.eventos.filter(e => (e.dataFim || e.data) >= hoje());
   const avs = avisosComuns().filter(a => !a.fixoFim);
   const fixos = avisosComuns().filter(a => a.fixoFim).sort((x, y) => x.fixoFim - y.fixoFim);
