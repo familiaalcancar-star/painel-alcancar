@@ -1191,7 +1191,7 @@ function viewEscala(){
     + '<div class="meta" style="margin-top:18px">Planilha personalizada</div><div class="row"><div><label class="f" for="xDe">De</label><input class="inp" id="xDe" type="date" value="'+esc(S.perDe)+'"></div><div><label class="f" for="xAte">Até</label><input class="inp" id="xAte" type="date" value="'+esc(S.perAte)+'"></div></div>'
     + '<label class="f" for="xTipo">O que exportar</label><select class="inp" id="xTipo">'+opts(temGestao() ? [{id:'escala',nome:'Planilha da escala'},{id:'checkin',nome:'Check-in (com assinaturas)'}] : [{id:'escala',nome:'Planilha da escala'}], temGestao() ? (S.perTipo||'escala') : 'escala')+'</select>'
     + '<div class="bar" style="margin:12px 0 0"><button class="btn small" data-per="xlsx">Baixar Excel</button><button class="btn ghost small" data-per="pdf">Baixar PDF</button></div><p class="hint">Escolha qualquer período, por exemplo de novembro a março. O filtro de conexão lá de cima também vale aqui.</p></div>';
-  return viewEscalaDias(bar, exp);
+  return viewEscalaDias(bar, (podeExportar() ? blocoCompartilhar() : '') + exp);
 }
 document.addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t) return;
@@ -2387,6 +2387,132 @@ async function exportarPeriodo(tipo, btn){
 }
 document.addEventListener('click', e => { const t = e.target.closest('button[data-per]'); if (t) exportarPeriodo(t.dataset.per, t); });
 
+
+/* ---------- COMPARTILHAR ESCALA (texto para WhatsApp, imagem ou PDF) ---------- */
+// Escolhe a área, as funções (ex.: Staff só com Check-in e Gestão de culto), os cultos e o período.
+const CMP = {area:null, fora:{}, cultos:null, de:null, ate:null};
+function cmpPadrao(){
+  if (!CMP.area) CMP.area = (areas().find(a => a.id === 'staff') || areas()[0] || {}).id;
+  if (!CMP.cultos) CMP.cultos = cultos().map(c => c.id);
+  if (!CMP.de) { CMP.de = hoje(); const d = new Date(hoje()+'T12:00:00'); d.setMonth(d.getMonth()+1); CMP.ate = isoLocal(d); }
+}
+function blocoCompartilhar(){
+  cmpPadrao(); const a = areaInfo(CMP.area), fora = CMP.fora[a.id] || [];
+  return '<h2 class="section-title">Compartilhar escala</h2><div class="card cmp">'
+    + '<p class="hint" style="margin:0 0 8px">Monte uma escala bonitinha para mandar no grupo: escolha a área, as funções e o período.</p>'
+    + '<label class="f" for="cmpArea">Área</label><select class="inp" id="cmpArea">'+opts(areas().map(x => ({id:x.id, nome:x.nome})), a.id)+'</select>'
+    + '<div class="meta" style="margin-top:12px">Funções</div><div class="chips cmp-chips">'+a.funcoes.map(f => '<button type="button" class="chip" data-cmp-fn="'+esc(f.nome)+'" aria-pressed="'+!fora.includes(f.nome)+'">'+esc(f.nome)+'</button>').join('')+'</div>'
+    + '<div class="meta" style="margin-top:12px">Cultos</div><div class="chips cmp-chips">'+cultos().map(c => '<button type="button" class="chip" data-cmp-culto="'+esc(c.id)+'" aria-pressed="'+CMP.cultos.includes(c.id)+'">'+(/noite/i.test(c.nome)?'🌙 ':'☀️ ')+esc(c.nome)+'</button>').join('')+'</div>'
+    + '<div class="row" style="margin-top:6px"><div><label class="f" for="cmpDe">De</label><input class="inp" id="cmpDe" type="date" value="'+esc(CMP.de)+'"></div><div><label class="f" for="cmpAte">Até</label><input class="inp" id="cmpAte" type="date" value="'+esc(CMP.ate)+'"></div></div>'
+    + '<div class="bar" style="margin:12px 0 0"><button class="btn small" data-cmp="texto">📋 Copiar texto</button><button class="btn ghost small" data-cmp="imagem">🖼️ Imagem</button><button class="btn ghost small" data-cmp="pdf">📄 PDF</button></div>'
+    + '<p class="hint">Inclui os cultos extras do período (ex.: Cantata de Natal). Vaga sem nome aparece como “—”.</p></div>';
+}
+document.addEventListener('change', e => { if (e.target.id === 'cmpArea') { CMP.area = e.target.value; render(); } });
+document.addEventListener('input', e => { if (e.target.id === 'cmpDe') CMP.de = e.target.value; if (e.target.id === 'cmpAte') CMP.ate = e.target.value; });
+document.addEventListener('click', e => {
+  const f = e.target.closest('[data-cmp-fn]'), c = e.target.closest('[data-cmp-culto]'), b = e.target.closest('button[data-cmp]');
+  if (f) { const l = CMP.fora[CMP.area] ||= [], n = f.dataset.cmpFn, i = l.indexOf(n); if (i >= 0) l.splice(i, 1); else l.push(n); f.setAttribute('aria-pressed', i >= 0); }
+  if (c) { const id = c.dataset.cmpCulto, i = CMP.cultos.indexOf(id); if (i >= 0) CMP.cultos.splice(i, 1); else CMP.cultos.push(id); c.setAttribute('aria-pressed', i < 0); }
+  if (b) cmpGerar(b.dataset.cmp, b);
+});
+// Dados: dias → cultos → funções com nomes, só das funções e cultos escolhidos.
+async function cmpDados(){
+  const a = areaInfo(CMP.area), fora = CMP.fora[a.id] || [], fns = a.funcoes.filter(f => !fora.includes(f.nome));
+  if (!fns.length) throw new Error('Escolha pelo menos uma função.');
+  if (!CMP.cultos.length) throw new Error('Escolha pelo menos um culto.');
+  if (!CMP.de || !CMP.ate || CMP.de > CMP.ate) throw new Error('Confira as datas: “De” precisa vir antes de “Até”.');
+  const r = await sb.from('escalas').select('id,d').gte('data', CMP.de).lte('data', CMP.ate).order('data').limit(2000);
+  if (r.error) throw r.error;
+  const lista = linhas(r).filter(x => x.area === a.id && CMP.cultos.includes(x.culto) && (S.filtro === 'todas' || !a.porConexao || conexoesDe(x).includes(S.filtro)));
+  const ordem = cultos().map(c => c.id), dias = {};
+  lista.sort((x, y) => x.data.localeCompare(y.data) || ordem.indexOf(x.culto) - ordem.indexOf(y.culto)).forEach(x => {
+    const ci = cultoInfo(x.culto, x.data, lista);
+    const itens = fns.filter(f => noCulto(f, x.culto)).map(f => ({funcao:f.nome, nomes:((x.funcoes||[]).find(g => g.nome === f.nome) || {}).pessoas || []}));
+    if (!itens.length) return;
+    (dias[x.data] ||= []).push({culto:x.culto, ci, conexao:a.porConexao ? conexoesTxt(x) : '', obs:x.obs || '', itens});
+  });
+  return {a, fns, dias:Object.entries(dias).map(([data, cs]) => ({data, cs}))};
+}
+const cmpDia = d => { const t = new Date(d+'T12:00:00'); return t.toLocaleDateString('pt-BR', {weekday:'short'}).replace('.', '').replace(/^./, c => c.toUpperCase())+' · '+dataBR(d).slice(0,5); };
+const cmpCultoTxt = c => (c.ci.noite ? '🌙 ' : '☀️ ')+(c.ci.especial ? c.ci.nome : c.ci.nome)+(c.ci.hora ? ' '+c.ci.hora : '');
+const cmpNomes = n => n.filter(Boolean).join(', ') || '—';
+function cmpTexto(D){
+  const L = ['*ESCALA · '+D.a.nome.toUpperCase()+'*', '_'+dataBR(CMP.de).slice(0,5)+' a '+dataBR(CMP.ate)+'_', ''];
+  D.dias.forEach(d => { L.push('📅 *'+cmpDia(d.data)+'*');
+    d.cs.forEach(c => { L.push(cmpCultoTxt(c)+(c.conexao ? ' · Conexão '+c.conexao : ''));
+      c.itens.forEach(i => L.push('• '+i.funcao+': '+cmpNomes(i.nomes))); });
+    L.push(''); });
+  L.push('Deus abençoe o servir de cada um! 🙏');
+  return L.join('\n');
+}
+async function cmpImagem(D){
+  await (document.fonts ? document.fonts.ready : Promise.resolve());
+  const W = 1080, P = 64, cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+  const F = (w, px, fam) => (w+' '+px+'px '+(fam || 'Figtree')+', Arial, sans-serif');
+  const quebrar = (t, max, font) => { ctx.font = font; const out = []; let l = ''; String(t).split(' ').forEach(p => { const n = l ? l+' '+p : p; if (ctx.measureText(n).width > max && l) { out.push(l); l = p; } else l = n; }); if (l) out.push(l); return out; };
+  // Primeiro mede, depois desenha (mesmo roteiro, com "desenhar" desligado na medição).
+  const roteiro = desenhar => { let y = 0; const txt = (t, x, yy, font, cor, al) => { if (!desenhar) return; ctx.font = font; ctx.fillStyle = cor; ctx.textAlign = al || 'left'; ctx.fillText(t, x, yy); };
+    y = P + 96;
+    txt('ESCALA · '+D.a.nome.toUpperCase(), P + 112, P + 44, F(700, 44, 'Bricolage Grotesque'), '#ffffff');
+    txt(dataBR(CMP.de)+' a '+dataBR(CMP.ate), P + 112, P + 86, F(500, 28), '#b9b9b9');
+    y += 40;
+    D.dias.forEach(d => {
+      const y0 = y; y += 62;
+      const linhasCard = [];
+      d.cs.forEach(c => { linhasCard.push({tipo:'culto', c}); c.itens.forEach(i => quebrar(i.funcao+': '+cmpNomes(i.nomes), W - 2*P - 80, F(500, 30)).forEach((t, k) => linhasCard.push({tipo:'item', t, k, i}))); });
+      linhasCard.forEach(l => { y += l.tipo === 'culto' ? 56 : 42; });
+      y += 24;
+      if (desenhar) {
+        ctx.fillStyle = '#161616'; ctx.strokeStyle = '#2c2c2c'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(P, y0, W - 2*P, y - y0, 26); ctx.fill(); ctx.stroke();
+        txt('📅 '+cmpDia(d.data), P + 32, y0 + 50, F(700, 34, 'Bricolage Grotesque'), '#FFC61A');
+        let yy = y0 + 62;
+        linhasCard.forEach(l => { if (l.tipo === 'culto') { yy += 56; const cor = l.c.ci.noite ? '#1E88E5' : '#FFC61A';
+            ctx.fillStyle = cor; ctx.beginPath(); ctx.roundRect(P + 32, yy - 36, 8, 44, 4); ctx.fill();
+            txt(cmpCultoTxt(l.c).replace(/^\S+ /, '')+(l.c.conexao ? '  ·  '+l.c.conexao : ''), P + 56, yy, F(700, 32), cor); }
+          else { yy += 42; if (l.k === 0) { const k = l.t.indexOf(':'); ctx.font = F(600, 30); ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; const fn = l.t.slice(0, k+1); ctx.fillText(fn, P + 56, yy);
+              const vazio = !l.i.nomes.filter(Boolean).length; ctx.font = F(vazio ? 400 : 500, 30); ctx.fillStyle = vazio ? '#7a7a7a' : '#e9e9e9'; ctx.font = F(600, 30); const w = ctx.measureText(fn+' ').width; ctx.font = F(500, 30); ctx.fillStyle = vazio ? '#7a7a7a' : '#d8d8d8'; ctx.fillText(l.t.slice(k+1).trim(), P + 56 + w, yy); }
+            else txt(l.t, P + 56, yy, F(500, 30), '#d8d8d8'); } });
+      }
+      y += 24;
+    });
+    y += 30; txt('Família Alcançar · Deus abençoe o servir de cada um! 🙏', W/2, y, F(500, 26), '#9a9a9a', 'center'); y += P;
+    return y; };
+  const H = roteiro(false); cv.width = W; cv.height = H;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  const faixa = ['#1E88E5', '#FFC61A', '#3DAA35', '#F47216']; faixa.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(i * W/4, 0, W/4, 10); });
+  try { const img = new Image(); img.src = 'logo.webp'; await img.decode(); const s = 88 / Math.max(img.width, img.height); ctx.drawImage(img, P, P - 4, img.width*s, img.height*s); } catch(e){}
+  roteiro(true);
+  return new Promise(ok => cv.toBlob(ok, 'image/png'));
+}
+async function cmpPdf(D){
+  await carregar(JSPDF); await carregar(AUTOTABLE);
+  const head = ['Data', 'Culto', ...(D.a.porConexao ? ['Conexão'] : []), ...D.fns.map(f => f.nome)];
+  const doc = new window.jspdf.jsPDF({orientation: head.length > 6 ? 'landscape' : 'portrait', unit:'mm', format:'a4'});
+  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text(((S.cfg&&S.cfg.igreja)||'Família Alcançar')+' · Escala · '+D.a.nome, 14, 16);
+  doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.setTextColor(90); doc.text(dataBR(CMP.de)+' a '+dataBR(CMP.ate), 14, 22); doc.setTextColor(0);
+  const body = []; D.dias.forEach(d => d.cs.forEach((c, k) => body.push([k ? '' : cmpDia(d.data).replace(' · ', '\n'), c.ci.nome+(c.ci.hora ? '\n'+c.ci.hora : ''), ...(D.a.porConexao ? [c.conexao || '—'] : []),
+    ...D.fns.map(f => { const i = c.itens.find(x => x.funcao === f.nome); return i ? cmpNomes(i.nomes) : ''; })])));
+  doc.autoTable({startY:27, theme:'grid', head:[head], body, showHead:'everyPage', styles:{fontSize:9.5, cellPadding:2.4, valign:'middle', lineColor:[170,170,170], lineWidth:0.2, textColor:[20,20,20]},
+    headStyles:{fillColor:[25,25,25], textColor:255, fontStyle:'bold'}, columnStyles:{0:{fontStyle:'bold', cellWidth:24}, 1:{cellWidth:28}},
+    didParseCell: h => { if (h.section === 'body' && h.column.index === 1) { const noite = /noite|18h30/i.test(String(h.cell.raw)) && !/manh/i.test(String(h.cell.raw)); h.cell.styles.fillColor = noite ? [222,236,251] : [255,246,214]; } } });
+  return doc.output('blob');
+}
+async function cmpGerar(tipo, btn){
+  const txt0 = btn.textContent; btn.disabled = true; btn.textContent = 'Gerando…';
+  try {
+    const D = await cmpDados(); if (!D.dias.length) { toast('Não há escala dessa área nesse período.'); return; }
+    const nome = 'escala-'+D.a.id+'-'+CMP.de+'-a-'+CMP.ate;
+    if (tipo === 'texto') { const t = cmpTexto(D);
+      try { await navigator.clipboard.writeText(t); toast('Escala copiada. Cole no grupo do WhatsApp.'); }
+      catch(e){ abrir('<form><h2>Escala</h2><p class="hint">Copie o texto abaixo e cole no WhatsApp.</p><textarea class="inp" readonly style="min-height:320px">'+esc(t)+'</textarea><div class="end"><button type="button" class="btn ghost" data-cancel>Fechar</button></div></form>', async () => true); }
+      return; }
+    const blob = tipo === 'imagem' ? await cmpImagem(D) : await cmpPdf(D), arq = nome + (tipo === 'imagem' ? '.png' : '.pdf');
+    const file = new File([blob], arq, {type: blob.type || (tipo === 'imagem' ? 'image/png' : 'application/pdf')});
+    if (navigator.canShare && navigator.canShare({files:[file]})) { try { await navigator.share({files:[file], title:'Escala · '+D.a.nome}); return; } catch(e){ if (e && e.name === 'AbortError') return; } }
+    await baixar(arq, blob);
+  } catch(e) { console.warn(e); toast(e && e.message && !/fetch|network/i.test(e.message) ? e.message : 'Não foi possível gerar agora.'); }
+  finally { btn.disabled = false; btn.textContent = txt0; }
+}
 /* ---------- IMPORTAR ESCALA (só administrador) ---------- */
 // Lê um Excel, CSV ou PDF com a escala e preenche Direção do culto e Super Kids (nomes das
 // conexões), Louvor e Mídia (nomes das pessoas). Mostra uma prévia antes de gravar.
