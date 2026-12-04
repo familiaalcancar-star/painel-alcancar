@@ -1,5 +1,5 @@
 // Envia as notificações no celular (Web Push).
-// POST {id}: envia o aviso "id" da tabela notificacoes (uma vez só) para os aparelhos inscritos.
+// POST {id}: envia o aviso "id" da tabela notificacoes (uma vez só) para os aparelhos inscritos (ou para todos, se "todos").
 // GET: devolve a chave pública que o site usa para inscrever o aparelho.
 // As chaves de envio são geradas aqui na primeira vez e guardadas em push_chaves (só o servidor lê).
 import webpush from "npm:web-push@3.6.7";
@@ -30,7 +30,9 @@ Deno.serve(async (req) => {
     const { data: n } = await db.from("notificacoes").update({ enviada_em: new Date().toISOString() })
       .eq("id", id).is("enviada_em", null).select().maybeSingle();
     if (!n) return json({ ok: true, ja: true });
-    const { data: subs } = await db.from("push_inscricoes").select("endpoint, p256dh, auth").in("usuario", n.para);
+    // todos = aviso geral (evento, culto): vai para todos os aparelhos, com ou sem login.
+    const q = db.from("push_inscricoes").select("endpoint, p256dh, auth");
+    const { data: subs } = n.todos ? await q.limit(5000) : await q.in("usuario", n.para);
     webpush.setVapidDetails("mailto:familiaalcancar@gmail.com", k.publica, k.privada);
     const corpo = JSON.stringify({ titulo: n.titulo, corpo: n.corpo, url: n.url, tag: n.tipo + (n.tipo === "chat" ? "" : "-" + n.id) });
     let ok = 0, falhas = 0;

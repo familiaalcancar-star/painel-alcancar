@@ -883,18 +883,20 @@ const pushSuporta = () => 'serviceWorker' in navigator && 'PushManager' in windo
 const b64u8 = s => { const b = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g,'+').replace(/_/g,'/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
 async function swReg(){ try { return 'serviceWorker' in navigator ? await navigator.serviceWorker.register('sw.js') : null; } catch(e){ console.warn(e); return null; } }
 async function salvarSub(sub){
-  if (!sub || PUSH.salvo === S.uid) return;
-  const j = sub.toJSON(); const r = await sb.rpc('push_inscrever', {p_endpoint:j.endpoint, p_p256dh:j.keys.p256dh, p_auth:j.keys.auth, p_aparelho:navigator.userAgent});
-  if (r && r.error) throw r.error; PUSH.salvo = S.uid;
+  const chave = PUSH.pub ? 'pub' : S.uid; if (!sub || PUSH.salvo === chave) return;
+  const j = sub.toJSON(); const args = {p_endpoint:j.endpoint, p_p256dh:j.keys.p256dh, p_auth:j.keys.auth, p_aparelho:navigator.userAgent};
+  // Com conta aprovada: avisos da pessoa + gerais. Sem conta (ou aguardando aprovação): só os gerais (cultos e eventos).
+  const r = await sb.rpc(PUSH.pub ? 'push_inscrever_publico' : 'push_inscrever', args);
+  if (r && r.error) throw r.error; PUSH.salvo = chave;
 }
 async function pushEstado(){
   try {
-    if (!S.uid || !aprovado(S.uid)) { PUSH.estado = 'fora'; return; }
+    PUSH.pub = !(S.uid && aprovado(S.uid));
     if (!pushSuporta()) { PUSH.estado = ehIOS() && !instalado() ? 'ios' : 'sem'; return; }
     if (Notification.permission === 'denied') { PUSH.estado = 'bloqueado'; return; }
     const reg = await swReg(); const sub = reg && await reg.pushManager.getSubscription();
     if (sub && Notification.permission === 'granted') { PUSH.estado = 'ativo'; await salvarSub(sub); } else PUSH.estado = 'inativo';
-  } catch(e){ console.warn(e); if (PUSH.estado === 'fora' && S.uid && aprovado(S.uid)) PUSH.estado = 'inativo'; }
+  } catch(e){ console.warn(e); if (PUSH.estado === 'fora') PUSH.estado = 'inativo'; }
 }
 async function ativarPush(){
   try {
@@ -907,18 +909,19 @@ async function ativarPush(){
     toast('Pronto! Este celular vai receber as notificações.');
   } catch(e){ console.warn(e); toast('Não consegui ativar agora. Tente de novo em instantes.'); }
 }
-// Ao sair da conta, este aparelho para de receber os avisos dela.
+// Ao sair da conta, este aparelho deixa de receber os avisos da pessoa, mas continua com os gerais (cultos e eventos).
 async function pushSair(){
   try { const reg = pushSuporta() && await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription();
-    if (sub) { await sb.rpc('push_cancelar', {p_endpoint:sub.endpoint}); await sub.unsubscribe(); } } catch(e){ console.warn(e); }
+    if (sub) await sb.rpc('push_cancelar', {p_endpoint:sub.endpoint}); } catch(e){ console.warn(e); }
   PUSH.salvo = null; PUSH.estado = 'fora';
+  setTimeout(() => pushEstado().then(() => { renderWho(); render(); }), 1200);
 }
 function cardPush(sempre){
   const e = PUSH.estado;
   if (sempre && e === 'ativo') return '<div class="notice">🔔 Notificações <b>ativas</b> neste celular.</div>';
   if (!['inativo','ios','bloqueado','sem'].includes(e)) return '';
-  if (!sempre) { try { if (Number(localStorage.getItem('pushDepois:'+S.uid) || 0) > Date.now()) return ''; } catch(x){} }
-  const quais = 'mensagem no bate-papo e mudança na escala'+(isAdm() ? ', além de cadastro novo' : '');
+  if (!sempre) { try { if (Number(localStorage.getItem('pushDepois:'+(S.uid||'pub')) || 0) > Date.now()) return ''; } catch(x){} }
+  const quais = PUSH.pub ? 'cultos e eventos (24 horas antes)' : 'quando você for servir (2 dias e 1 dia antes), cultos e eventos (24 horas antes), mensagem no bate-papo e mudança na escala'+(isAdm() ? ', além de cadastro novo' : '');
   const txt = e === 'ios' ? 'Para receber aviso de '+quais+' no iPhone: toque em <b>Compartilhar</b> (quadrado com seta ⬆️) → <b>Adicionar à Tela de Início</b>. Depois abra o painel pelo ícone novo e toque em <b>Ativar notificações</b>.'
     : e === 'sem' ? 'Este navegador não recebe notificações. No Android, abra o painel pelo <b>Chrome</b>; no iPhone, pelo <b>Safari</b> (e depois Adicionar à Tela de Início). Se abriu por um link do WhatsApp ou Instagram, toque em ⋮ → <b>Abrir no navegador</b>.'
     : e === 'bloqueado' ? 'As notificações estão bloqueadas neste aparelho. Toque no cadeado ao lado do endereço do site → <b>Notificações</b> → <b>Permitir</b> e recarregue a página.'
@@ -932,7 +935,7 @@ document.addEventListener('click', e => {
     + (PUSH.estado === 'ativo' ? '<button type="button" class="btn big" data-push-teste>Enviar notificação de teste</button>' : '')
     + '<div class="end"><button type="button" class="btn ghost" data-cancel>Fechar</button></div></form>', async () => true);
   if (e.target.closest('[data-push-teste]')) navigator.serviceWorker.ready.then(r => r.showNotification('Família Alcançar', {body:'Teste: as notificações estão funcionando neste celular.', icon:'icone-192.png', badge:'icone-192.png'})).catch(x => toast('Não consegui mostrar o teste.'));
-  if (e.target.closest('[data-push-depois]')) { try { localStorage.setItem('pushDepois:'+S.uid, String(Date.now() + 30*864e5)); } catch(x){} render(); }
+  if (e.target.closest('[data-push-depois]')) { try { localStorage.setItem('pushDepois:'+(S.uid||'pub'), String(Date.now() + 30*864e5)); } catch(x){} render(); }
 });
 // Toque na notificação com o painel aberto: vai para a aba certa (ou abre o bate-papo).
 function irPara(h){
