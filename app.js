@@ -741,7 +741,7 @@ function viewDetalhe(){
     return '<section class="card fcard"><h3>'+esc(f.nome)+(f.vagas?' <span class="meta">· '+f.vagas+(f.vagas>1?' vagas':' vaga')+'</span>':'')+'</h3><ul>'+itens+'</ul></section>';
   }).join('') + '</div>' + (x && x.obs ? '<div class="notice">'+esc(x.obs)+'</div>' : '')
     + (pode ? '<button class="btn" data-esc="1" data-d="'+data+'" data-c="'+esc(culto)+'" data-a="'+esc(area)+'">'+(x?'Editar escala':'Preencher escala')+'</button>' : '')
-    + (area === 'direcao' && veEquipes() ? '<div class="bar" style="margin-top:12px"><button class="btn ghost" data-convocacao="'+data+'">📋 Copiar convocação para o WhatsApp</button></div>' : '')
+    + (veEquipes() || pode ? '<div class="bar" style="margin-top:12px"><button class="btn ghost" data-convocacao="'+data+'" data-conv-area="'+esc(area)+'">📋 Copiar escala do dia (manhã e noite)</button></div>' : '')
     + listaPessoasEscala();
   return h;
 }
@@ -774,22 +774,26 @@ document.addEventListener('click', async e => { const b = e.target.closest('butt
   if (b.dataset.detAlt) { const p = b.dataset.detAlt.split('|'), k = Number(p.pop()); detFormAlterar(p.join('|'), k); }
 });
 // Convocação da Direção do culto (manhã e noite do domingo), com as tarefas e vagas da config e os nomes já escalados.
-function textoConvocacao(data){
-  const a = areaInfo('direcao'), dia = dataBR(data).slice(0,5);
-  const blocos = cultos().map(cu => { const x = escalaDe(todasEscalas(), data, cu.id, 'direcao');
-    const tarefas = fnsArea(a, x, cu.id).map(f => { const ps = ((x && (x.funcoes||[]).find(g => g.nome === f.nome)) || {}).pessoas || [];
+function textoConvocacao(data, area){
+  area = area || 'direcao'; const a = areaInfo(area), dia = dataBR(data).slice(0,5);
+  const blocos = cultos().map(cu => { const x = escalaDe(todasEscalas(), data, cu.id, area);
+    const fns = fnsArea(a, x, cu.id); if (!fns.length) return '';
+    const tarefas = fns.map(f => { const ps = ((x && (x.funcoes||[]).find(g => g.nome === f.nome)) || {}).pessoas || [];
       const n = Math.max(f.vagas || 1, ps.length); return f.nome+':\n'+Array.from({length:n}, (_, k) => (k+1)+'. '+(ps[k] || '')).join('\n'); });
     const ci = cultoInfo(cu.id, data);
-    return (ci.noite ? '🌙' : '☀️')+' '+(ci.especial ? ci.nome.toUpperCase() : 'CULTO DA '+ci.nome.toUpperCase())+(ci.hora ? ' ('+ci.hora+')' : '')+'\n'+tarefas.join('\n\n')+'\nObservação: '+((x && x.obs) || ''); });
+    return (ci.noite ? '🌙' : '☀️')+' '+(ci.especial ? ci.nome.toUpperCase() : 'CULTO DA '+ci.nome.toUpperCase())+(ci.hora ? ' ('+String(ci.hora).replace(':','h')+')' : '')
+      +(a.porConexao && conexoesTxt(x) ? '\nConexão: '+conexoesTxt(x) : '')+'\n'+tarefas.join('\n\n')+'\nObservação: '+((x && x.obs) || ''); }).filter(Boolean);
+  if (area !== 'direcao') return [a.nome.toUpperCase()+' · '+dia, 'Escreva o nome na frente do número e mande de volta. 🙏', '', blocos.join('\n\n')].join('\n');
   return ['❤️ ATENÇÃO, VOLUNTÁRIOS!', 'Queridos, pedimos a todos que estarão servindo no culto que cheguem com 45 minutos de antecedência.',
     'Esse tempinho é muito importante para organizarmos tudo com tranquilidade, alinharmos os últimos detalhes e realizarmos o check-in.', '',
     'DIREÇÃO DO CULTO · '+dia, 'Nossa Conexão estará responsável na "Direção de culto" no domingo. Em qual tarefa deseja servir?', '',
     blocos.join('\n\n'), '', 'Contamos com a pontualidade e o comprometimento de todos!',
     'Que possamos servir com excelência, alegria e amor, fazendo tudo para a glória de Deus! 🙏❤️'].join('\n');
 }
-document.addEventListener('click', e => { const b = e.target.closest('[data-convocacao]'); if (!b) return; const t = textoConvocacao(b.dataset.convocacao);
-  const mostrar = () => abrir('<form><h2>Convocação</h2><p class="hint">Copie o texto abaixo e cole no WhatsApp.</p><textarea class="inp" readonly style="min-height:320px">'+esc(t)+'</textarea><div class="end"><button type="button" class="btn ghost" data-cancel>Fechar</button></div></form>', async () => true);
-  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Convocação copiada. Cole no WhatsApp.'), mostrar); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-convocacao]'); if (!b) return; const t = textoConvocacao(b.dataset.convocacao || ($('#dlgBody form') && $('#dlgBody form').data.value), b.dataset.convArea || ($('#dlgBody form') && $('#dlgBody form').area.value));
+  const mostrar = () => abrir('<form><h2>Escala do dia</h2><p class="hint">Copie o texto abaixo e cole no WhatsApp.</p><textarea class="inp" readonly style="min-height:320px">'+esc(t)+'</textarea><div class="end"><button type="button" class="btn ghost" data-cancel>Fechar</button></div></form>', async () => true);
+  const noForm = b.closest('.colar-zap'); const mostrar2 = noForm ? () => { let ta = noForm.querySelector('.conv-txt'); if (!ta) { ta = document.createElement('textarea'); ta.className = 'inp conv-txt'; ta.readOnly = true; ta.style.minHeight = '220px'; ta.style.marginTop = '6px'; noForm.querySelector('.bar').after(ta); } ta.value = t; ta.select(); toast('Não consegui copiar: selecione o texto e copie.'); } : mostrar;
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Escala da manhã e da noite copiada. Cole no WhatsApp.'), mostrar2); });
 const botoesDia = d => podeExportar() ? '<div class="bar" style="margin:6px 0 12px">'+(temGestao()?'<button class="btn ghost small" data-dia-ficha="'+d+'">Check-in do dia</button>':'')+'<button class="btn ghost small" data-dia-csv="'+d+'">Planilha do dia</button></div>' : '';
 const bannerCadastro = () => (!S.uid || S.tab==='inicio' || S.tab==='ajuda' || isAdm() || !S.cfg || S.pessoas[S.uid] || S.meuCad) ? '' : '<div class="notice"><b>É líder, auxiliar ou da organização da conexão?</b> Faça seu cadastro para poder preencher a escala da sua conexão.<div style="margin-top:8px"><button class="btn small" data-go="inicio">Fazer meu cadastro</button></div></div>';
 /* ---------- MEU PERFIL ---------- */
@@ -992,7 +996,7 @@ function cardProximo(lista, p){
     + '<div class="prox-bts"><a class="btn ghost" href="'+esc(mapaDe(''))+'" target="_blank" rel="noopener">📍 Como chegar</a><button class="btn" data-ver-escala="'+p+'">Ver escala ›</button></div>'
     + botoesDia(p) + '</section>';
 }
-const blocoSlogan = () => '<section class="slogan" aria-label="Refaça sua história"><h2><span class="s1">Refaça</span> <span class="s2">sua</span> <span class="s3">história</span><span class="s4">.</span></h2><p>Você é nosso convidado. <b>Vem e vê!</b></p></section>';
+const blocoSlogan = () => '<section class="slogan" aria-label="Refaça tua história"><span class="sl-pill">Família Alcançar</span><h2>Refaça<br>tua<br><span class="sl-dest">história</span></h2><p>Uma igreja que alcança, ama, discipula, treina e envia. Venha fazer parte da nossa história.</p></section>';
 document.addEventListener('click', e => { const b = e.target.closest('[data-ver-escala]'); if (!b) return; const d = b.dataset.verEscala;
   S.tab = 'escala'; S.det = null; if (S.mes !== d.slice(0,7)) { S.mes = d.slice(0,7); S.mesEsc = []; assinarMes(); }
   if (EF.ativo) Object.assign(EF, {ativo:false, lista:null, aberto:false}), S.filtro = 'todas';
@@ -1315,8 +1319,8 @@ function lerModelo(txt, a){
 // Seções: linha com "MANHÃ" ou ☀️ (manhã) e "NOITE" ou 🌙 (noite); sem elas, vale o culto aberto.
 // Função: linha que termina com ":"; "Observação:" vira a observação. Pessoas: linhas numeradas abaixo ("1. Kennedy").
 // "(…)" depois do nome vai para a observação. Função que não existe na área: aviso e a linha não é salva.
-const blocoColarZap = () => '<div class="colar-zap"><button type="button" class="btn ghost" data-zap-abrir>📋 Colar escala do WhatsApp</button>'
-  + '<div id="zapBox" hidden><label class="f" for="zapTxt">Cole aqui a mensagem do WhatsApp</label>'
+const blocoColarZap = () => '<div class="colar-zap"><p class="hint" style="margin:0 0 6px">Uma mensagem só para o dia todo: ☀️ manhã e 🌙 noite.</p><div class="bar"><button type="button" class="btn ghost" data-convocacao="" data-conv-area="">📋 Copiar escala (manhã e noite)</button><button type="button" class="btn ghost" data-zap-abrir>📥 Colar escala (manhã e noite)</button></div>'
+  + '<div id="zapBox" hidden><label class="f" for="zapTxt">Cole aqui a mensagem do WhatsApp (manhã e noite juntas)</label>'
   + '<textarea class="inp" id="zapTxt" style="min-height:240px" placeholder="☀️ CULTO DA MANHÃ&#10;Estacionamento:&#10;1. Kennedy&#10;2. Pedro&#10;&#10;🌙 CULTO DA NOITE&#10;Recepção:&#10;1. Ana"></textarea>'
   + '<div class="end" style="margin-top:6px"><button type="button" class="btn ghost small" data-zap-cancelar>Cancelar</button><button type="button" class="btn small" data-zap-previa>Ver prévia</button></div>'
   + '<div id="zapPrev"></div></div></div>';
@@ -1334,6 +1338,10 @@ function lerZap(txt, a, cultoAberto){
     const sa = semAcento(l);
     // Observação (com ou sem texto na mesma linha)
     if (/^observa[cç][aã]o\b/i.test(sa) && l.includes(':')) { const t = l.slice(l.indexOf(':') + 1).trim(); if (t) sec(cu).obs.push(t); atual = null; emObs = true; return; }
+    // Função e nomes na mesma linha ("Estacionamento: Ana, Bia")
+    { const k = l.indexOf(':'); if (k > 0 && k < l.length - 1) { const f = achar(l.slice(0, k)); if (f && noCulto(f.f, cu)) { emObs = false; atual = f;
+      const ps = l.slice(k + 1).split(/\s*(?:,|;|\/|\se\s)\s*/).map(t => t.replace(/\([^)]*\)/g, '').replace(/^[^\p{L}]+|[^\p{L}.']+$/gu, '').trim()).filter(Boolean);
+      sec(cu).funcoes[f.i] = [...(sec(cu).funcoes[f.i] || []), ...ps]; return; } } }
     // Função: termina com ":"
     if (/:$/.test(l)) { emObs = false; const rot = l.slice(0, -1).trim(), f = achar(rot);
       if (!f) { atual = null; avisos.push('Função “'+rot+'” não existe em '+a.nome+(cultoInfo(cu).nome ? ' ('+cultoInfo(cu).nome.toLowerCase()+')' : '')+': não será salva.'); return; }
