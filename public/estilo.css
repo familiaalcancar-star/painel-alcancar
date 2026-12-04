@@ -699,6 +699,10 @@ tr.busca-achado th,tr.busca-achado td{background:var(--gold-soft)}
 /* Início: Próximo culto + slogan */
 .hero.prox{padding:20px 18px 16px;border:1px solid var(--line)}
 .hero.prox h2{margin-top:2px}
+.prox-nav{display:flex;align-items:center;gap:8px;margin:-6px -6px 4px}
+.prox-nav .when{flex:1;text-align:center;margin:0}
+.prox-n{display:block;font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0;text-transform:none}
+.prox-nav .icon-btn[disabled]{opacity:.25}
 .prox-hora{font:700 20px "Bricolage Grotesque",Figtree,sans-serif;margin:8px 0 2px;color:var(--yellow)}
 .prox-nome{font-weight:600;font-size:16px;margin:6px 0 0}
 .prox-bts{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 4px}
