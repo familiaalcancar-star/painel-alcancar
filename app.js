@@ -30,7 +30,7 @@ const S = { pronto:false, sessao:undefined, uid:null, email:'', cfg:null, cfgLoa
   mes: new Date().toISOString().slice(0,7) };
 const TABS = [
   {id:'inicio', label:'Início', ic:'🏠'}, {id:'escala', label:'Escala', ic:'📋'}, {id:'minha', label:'Agenda', ic:'🗓️'}, {id:'avisos', label:'Avisos', ic:'📣'}, {id:'conexoes', label:'Conexões', ic:'🤝'},
-  {id:'checkin', label:'Check-in', ic:'✅', gestao:true}, {id:'midia', label:'Checklist', ic:'🎬', midia:true}, {id:'historico', label:'Histórico', ic:'🕘', owner:true},
+  {id:'checkin', label:'Check-in', ic:'✅', gestao:true}, {id:'midia', label:'Checklist', ic:'🎬', midia:true}, {id:'quadro', label:'Quadro', ic:'📌', quadro:true}, {id:'historico', label:'Histórico', ic:'🕘', owner:true},
   {id:'ajustes', label:'Ajustes', ic:'⚙️', owner:true}, {id:'ajuda', label:'Ajuda', ic:'❓', hidden:true}];
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -49,7 +49,8 @@ function confirmar(msg){ return new Promise(ok => {
   o.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:20px';
   o.innerHTML = '<div style="background:#161616;color:#f2f2f2;border:1px solid #333;border-radius:14px;max-width:420px;width:100%;padding:20px;font:15px/1.45 inherit"><p style="margin:0 0 18px;white-space:pre-line">'+esc(msg)+'</p><div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn ghost" data-r="0">Cancelar</button><button class="btn danger" data-r="1">Confirmar</button></div></div>';
   o.addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b && e.target !== o) return; e.stopPropagation(); o.remove(); ok(!!b && b.dataset.r === '1'); });
-  document.body.appendChild(o); o.querySelector('[data-r="1"]').focus();
+  // Com uma janela (dialog) aberta, a confirmação vai dentro dela para ficar por cima.
+  (document.querySelector('dialog[open]') || document.body).appendChild(o); o.querySelector('[data-r="1"]').focus();
 }); }
 function toast(msg){ const t=document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(),3200); }
 
@@ -226,6 +227,7 @@ const RECARGA = {
   checklist_marcas: () => MK.data ? mkCarregarMarcas() : null, checklist_itens: () => MK.itens ? mkCarregarItens() : null,
   evento_participantes: () => PR.lista ? prCarregar() : null,
   evento_presencas: () => Promise.all([PR.lista ? prCarregar() : null, MK.data ? mkCarregarStatus() : null]),
+  midia_listas: () => QD.ok ? qdCarregar() : null, midia_cartoes: () => QD.ok ? qdCarregar() : null, midia_comentarios: () => QD.ok ? qdCarregar().then(qdComsAtualizar) : null,
   chat: () => carregarChat().then(chatAtualizado) };
 const pendRecarga = {};
 function agendarRecarga(tabela){
@@ -359,6 +361,7 @@ async function aplicarSessao(session){
   const uid = session ? session.user.id : null;
   if (uid === S.sessao) return;
   S.sessao = uid; S.uid = uid; S.email = session ? (session.user.email||'') : '';
+  QD.ok = false; QD.cartoes = []; QD.coms = [];
   S.provedor = session ? ((session.user.app_metadata||{}).provider || 'email') : '';
   S.nomeConta = session ? ((session.user.user_metadata||{}).full_name || (session.user.user_metadata||{}).name || '') : '';
   if (uid) {
@@ -374,6 +377,7 @@ async function aplicarSessao(session){
 /* ---------- inicialização ---------- */
 async function init(){
   const h = location.hash.slice(1) === 'agenda' ? 'avisos' : location.hash.slice(1); if (TABS.some(t=>t.id===h)) S.tab = h;
+  if (/^quadro\//.test(h)) { S.tab = 'quadro'; QD.abrir = h.slice(7); }
   renderTabs(); renderWho();
   const { data } = await sb.auth.getSession();
   await aplicarSessao(data.session);
@@ -573,7 +577,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-go-e
   S.tab = 'escala'; S.det = {data:d, culto:c, area:a}; history.replaceState(null, '', '#escala'); renderTabs(); render(); window.scrollTo(0,0); }, true);
 /* ---------- navegação ---------- */
 function renderTabs(){
-  $('#tabs').innerHTML = TABS.filter(t=>!t.hidden && (!t.owner || isAdm()) && (!t.gestao || veCheckin()) && (!t.midia || veChecklist()) && (!t.eu || veEquipes())).map(t =>
+  $('#tabs').innerHTML = TABS.filter(t=>!t.hidden && (!t.owner || isAdm()) && (!t.gestao || veCheckin()) && (!t.midia || veChecklist()) && (!t.quadro || podeQuadro()) && (!t.eu || veEquipes())).map(t =>
     '<button data-tab="'+t.id+'"'+(S.tab===t.id?' aria-current="page"':'')+'><span class="ic" aria-hidden="true">'+t.ic+'</span>'+t.label+(t.id==='ajustes' && isAdm() && pendentes().length ? '<span class="badge">'+pendentes().length+'</span>' : '')+(t.id==='minha' && minhaSemana() ? '<span class="badge">'+minhaSemana()+'</span>' : '')+'</button>').join('');
 }
 $('#tabs').addEventListener('click', e => { const b=e.target.closest('button[data-tab]'); if(!b) return; S.tab=b.dataset.tab; S.det=null; history.replaceState(null,'','#'+S.tab); renderTabs(); render(); window.scrollTo(0,0); });
@@ -582,14 +586,14 @@ function render(){
   if (!S.pronto) return;
   if (document.querySelector('#dlg[open]')) return;
   const abertos = [...document.querySelectorAll('details.area[open]')].map(d => d.dataset.k);
-  $('#subtitle').textContent = papelTexto() + (!isAdm() && pessoaDe(S.uid) ? [pessoaDe(S.uid).gestao?' · Gestão':'', pessoaDe(S.uid).ministro?' · Ministro':'', pessoaDe(S.uid).avisos?' · Avisos/Eventos':'', pessoaDe(S.uid).escala?' · Escala':'', pessoaDe(S.uid).midia?' · Mídia':'', pessoaDe(S.uid).desperta?' · Desperta':''].join('') : '') + (pessoaDe(S.uid) && pessoaDe(S.uid).sorteador ? ' · Sorteador' : '');
+  $('#subtitle').textContent = papelTexto() + (!isAdm() && pessoaDe(S.uid) ? [pessoaDe(S.uid).gestao?' · Gestão':'', pessoaDe(S.uid).ministro?' · Ministro':'', pessoaDe(S.uid).avisos?' · Avisos/Eventos':'', pessoaDe(S.uid).escala?' · Escala':'', pessoaDe(S.uid).midia?' · Mídia':'', pessoaDe(S.uid).desperta?' · Desperta':''].join('') : '') + (pessoaDe(S.uid) && pessoaDe(S.uid).sorteador ? ' · Sorteador' : '') + (!isAdm() && pessoaDe(S.uid) && pessoaDe(S.uid).midia_agenda ? ' · Mídia Agenda' : '');
   renderWho();
   const v = $('#view');
   if (!S.cfgLoaded) { v.innerHTML='<div class="empty">Carregando o painel…</div>'; return; }
   const t = TABS.find(x => x.id === S.tab);
-  if (!t || (t.owner && !isAdm()) || (t.gestao && !veCheckin()) || (t.midia && !veChecklist()) || (t.eu && !veEquipes())) S.tab = 'inicio';
+  if (!t || (t.owner && !isAdm()) || (t.gestao && !veCheckin()) || (t.midia && !veChecklist()) || (t.quadro && !podeQuadro()) || (t.eu && !veEquipes())) S.tab = 'inicio';
   if (!S.cfg && S.tab!=='ajustes') { v.innerHTML = isAdm() ? '<div class="empty">O painel ainda não está configurado.<br><br><button class="btn" data-go="ajustes">Configurar agora</button></div>' : '<div class="empty">Não foi possível carregar o painel agora. Confira a internet e tente de novo.</div>'; return; }
-  const fns = {inicio:viewInicio, escala:viewEscala, checkin:viewCheckin, midia:viewMidia, minha:viewMinha, avisos:viewAvisos, conexoes:viewConexoes, historico:viewHistorico, ajustes:viewAjustes, ajuda:viewAjuda};
+  const fns = {inicio:viewInicio, escala:viewEscala, checkin:viewCheckin, midia:viewMidia, quadro:viewQuadro, minha:viewMinha, avisos:viewAvisos, conexoes:viewConexoes, historico:viewHistorico, ajustes:viewAjustes, ajuda:viewAjuda};
   v.innerHTML = bannerPerfil() + bannerCadastro() + fns[S.tab]();
   let k = 0; document.querySelectorAll('details.area').forEach(d => { d.dataset.k = S.tab+(k++); if (abertos.includes(d.dataset.k)) d.open = true; });
   if (S.tab==='historico' && isAdm()) carregarHistorico();
@@ -930,6 +934,7 @@ document.addEventListener('click', e => {
 function irPara(h){
   if (h === 'agenda') h = 'avisos';
   if (h === 'chat') { if (podeChat()) abrirChat(); return; }
+  if (/^quadro\//.test(h)) { QD.abrir = h.slice(7); h = 'quadro'; const d = $('#dlg'); if (d.open) d.close(); if (S.tab === 'quadro' && QD.ok) { qdAbrirPendente(); return; } }
   if (TABS.some(t => t.id === h)) { S.tab = h; S.det = null; history.replaceState(null, '', '#'+h); renderTabs(); render(); window.scrollTo(0,0); }
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.ir) irPara(String(e.data.ir)); });
@@ -2590,7 +2595,7 @@ document.addEventListener('click', async e => {
 let histCache = null, histCarregando = false, histTipo = 'todos';
 function viewHistorico(){
   if (!isAdm()) return '<div class="empty">Só administradores acessam o histórico.</div>';
-  const tipos = [{id:'todos',nome:'Tudo'},{id:'escala',nome:'Escalas'},{id:'aviso',nome:'Avisos'},{id:'evento',nome:'Agenda'},{id:'config',nome:'Ajustes e pessoas'},{id:'checklist',nome:'Checklist da Mídia'}];
+  const tipos = [{id:'todos',nome:'Tudo'},{id:'escala',nome:'Escalas'},{id:'aviso',nome:'Avisos'},{id:'evento',nome:'Agenda'},{id:'config',nome:'Ajustes e pessoas'},{id:'checklist',nome:'Checklist da Mídia'},{id:'quadro',nome:'Quadro da Mídia'}];
   const top = '<div class="bar"><h2 style="font-size:22px">Histórico de alterações</h2><span style="flex:1"></span><button class="btn ghost small" data-hist-reload>Atualizar</button><button class="btn ghost small" data-hist-csv>Baixar</button></div>'
     + '<div class="chips">'+tipos.map(t=>'<button class="chip" data-hist-tipo="'+t.id+'" aria-pressed="'+(histTipo===t.id)+'">'+t.nome+'</button>').join('')+'</div>';
   if (!histCache) return top + '<div class="empty">Carregando histórico…</div>';
@@ -2698,7 +2703,7 @@ function viewAjustes(){
     return (pediu || aprov) ? '<div class="meta cad-datas">'+(pediu ? '📝 Pediu: '+esc(dtHora(pediu)) : '')+(pediu && aprov ? '<br>' : '')+(aprov ? '✅ Aprovado: '+esc(dtHora(aprov)) : '')+'</div>' : ''; };
   // Cargos extras: mostra só os que a pessoa já tem (chips com ✕) e um "+ Adicionar cargo" com os demais.
 // As caixas continuam no formulário (escondidas), então o "Salvar pessoas" grava igual a antes.
-const EXTRAS_UI = [['gestao','p-gestao','Gestão'],['ministro','p-min','Ministro'],['avisos','p-av','Avisos/Eventos'],['escala','p-esc','Escala'],['midia','p-midia','Mídia'],['desperta','p-desp','Desperta'],['sorteador','p-sort','Sorteador'],['time','p-time','Time'],['banco','p-banco','Banco']];
+const EXTRAS_UI = [['gestao','p-gestao','Gestão'],['ministro','p-min','Ministro'],['avisos','p-av','Avisos/Eventos'],['escala','p-esc','Escala'],['midia','p-midia','Mídia'],['desperta','p-desp','Desperta'],['sorteador','p-sort','Sorteador'],['time','p-time','Time'],['midia_agenda','p-mag','Mídia Agenda'],['banco','p-banco','Banco']];
 const exCelula = (id, atual, base) => {
   const tem = k => !!(atual && atual[k]) || (k === 'midia' && base && base.papel === 'midia');
   return '<div class="ex-box" data-ex="'+esc(id)+'">'+EXTRAS_UI.map(([k, at, nm]) => '<span class="chip ex-chip"'+(tem(k) ? '' : ' hidden')+' data-ex-k="'+k+'"><input type="checkbox" hidden data-'+at+'="'+esc(id)+'"'+(tem(k) ? ' checked' : '')+'>'+esc(nm)+'<button type="button" class="ex-x" data-ex-rm="'+k+'" aria-label="Tirar o cargo '+esc(nm)+'">✕</button></span>').join('')
@@ -2737,7 +2742,7 @@ document.addEventListener('change', async e => { const t = e.target; if (!t.matc
 // ---------- Convidar por e-mail ----------
 // O convite deixa a pessoa pré-aprovada: ao fazer o cadastro entrando com ESSE e-mail, ela já fica Aprovada
 // com a função, a conexão e os extras escolhidos (o banco confere o e-mail do login).
-const EXTRAS = [['gestao','Gestão'],['ministro','Ministro'],['avisos','Avisos/Eventos'],['escala','Escala'],['midia','Mídia'],['sorteador','Sorteador'],['time','Time'],['banco','Banco']];
+const EXTRAS = [['gestao','Gestão'],['ministro','Ministro'],['avisos','Avisos/Eventos'],['escala','Escala'],['midia','Mídia'],['sorteador','Sorteador'],['time','Time'],['midia_agenda','Mídia Agenda'],['banco','Banco']];
 const descConvite = c => PAPEIS[c.papel] + (c.conexao && c.papel !== 'admin' ? ' · ' + conexaoNome(c.conexao) : '') + EXTRAS.filter(([k]) => c[k]).map(([, n]) => ' · ' + n).join('');
 function msgConviteEmail(c){
   const pn = String(c.nome||'').trim().split(' ')[0];
@@ -2851,7 +2856,7 @@ document.addEventListener('click', async e => {
   const pessoas = {};
   document.querySelectorAll('[data-p-papel]').forEach(sel => { const id = sel.dataset.pPapel; const con = document.querySelector('[data-p-con="'+id+'"]').value;
     const ant = S.pessoas[id] || {}; const ped = (S.cadastros||{})[id] || {};
-    pessoas[id] = {id, status:document.querySelector('[data-p-status="'+id+'"]').value, banco:!!document.querySelector('[data-p-banco="'+id+'"]').checked, email: ant.email || ped.email || S.emails[id] || null, papel: sel.value, conexao: con || null, nome: ant.nome || ped.nome || (S.names[id]||{}).nome || '', apelido: ant.apelido || ped.apelido || '', whatsapp: ant.whatsapp || ped.whatsapp || '', gestao: !!(document.querySelector('[data-p-gestao="'+id+'"]')||{}).checked, ministro: !!(document.querySelector('[data-p-min="'+id+'"]')||{}).checked, avisos: !!(document.querySelector('[data-p-av="'+id+'"]')||{}).checked, escala: !!(document.querySelector('[data-p-esc="'+id+'"]')||{}).checked, midia: !!(document.querySelector('[data-p-midia="'+id+'"]')||{}).checked, desperta: !!(document.querySelector('[data-p-desp="'+id+'"]')||{}).checked, sorteador: !!(document.querySelector('[data-p-sort="'+id+'"]')||{}).checked, time: !!(document.querySelector('[data-p-time="'+id+'"]')||{}).checked}; });
+    pessoas[id] = {id, status:document.querySelector('[data-p-status="'+id+'"]').value, banco:!!document.querySelector('[data-p-banco="'+id+'"]').checked, email: ant.email || ped.email || S.emails[id] || null, papel: sel.value, conexao: con || null, nome: ant.nome || ped.nome || (S.names[id]||{}).nome || '', apelido: ant.apelido || ped.apelido || '', whatsapp: ant.whatsapp || ped.whatsapp || '', gestao: !!(document.querySelector('[data-p-gestao="'+id+'"]')||{}).checked, ministro: !!(document.querySelector('[data-p-min="'+id+'"]')||{}).checked, avisos: !!(document.querySelector('[data-p-av="'+id+'"]')||{}).checked, escala: !!(document.querySelector('[data-p-esc="'+id+'"]')||{}).checked, midia: !!(document.querySelector('[data-p-midia="'+id+'"]')||{}).checked, desperta: !!(document.querySelector('[data-p-desp="'+id+'"]')||{}).checked, sorteador: !!(document.querySelector('[data-p-sort="'+id+'"]')||{}).checked, time: !!(document.querySelector('[data-p-time="'+id+'"]')||{}).checked, midia_agenda: !!(document.querySelector('[data-p-mag="'+id+'"]')||{}).checked}; });
   const falta = Object.entries(pessoas).filter(([id,p]) => p.status==='aprovado' && !p.banco && ehEquipe(p) && !p.conexao);
   if (falta.length) { toast('Escolha a conexão de '+falta.map(([id])=>nome(id)).join(', ')+'.'); return; }
   const nAdm = Object.values(pessoas).filter(p=>p.papel==='admin' && p.status==='aprovado' && !p.banco).length;
@@ -2866,6 +2871,226 @@ document.addEventListener('click', async e => {
   } catch(err){ falhaEscrita(err); }
   finally { t.disabled = false; }
 });
+
+/* ---------- QUADRO DA MÍDIA (estilo Trello) ---------- */
+// Quem vê: administradores e quem tem o cargo extra "Mídia Agenda" (o banco confere de novo: pode_midia_agenda).
+// Colunas (midia_listas), cartões (midia_cartoes) e comentários (midia_comentarios). O histórico e os avisos no
+// celular (responsável novo, lembrete, resumo das 8h) são feitos pelo banco.
+const podeQuadro = () => isAdm() || !!(pessoaDe(S.uid)||{}).midia_agenda;
+const QD = {ok:false, carregando:false, erro:false, listas:[], cartoes:[], coms:[], pessoas:[], f:{meus:false, resp:'', etq:'', atras:false, arq:false}, abrir:null, aberto:null};
+const QD_ETQ = ['Arte','Vídeo','Stories','Post','Transmissão','Fotos','Urgente'];
+const QD_COR_FIXA = {arte:'#B06AF5', video:'#1E88E5', stories:'#EC4899', post:'#F47216', transmissao:'#3DAA35', fotos:'#14B8A6', urgente:'#FF5A5F'};
+const QD_CORES = ['#1E88E5','#FFC61A','#3DAA35','#F47216','#B06AF5','#14B8A6','#EC4899'];
+const qdCor = t => { const k = semAcento(t); if (QD_COR_FIXA[k]) return QD_COR_FIXA[k]; let h = 0; for (const ch of k) h = (h*31 + ch.charCodeAt(0)) >>> 0; return QD_CORES[h % QD_CORES.length]; };
+const qdUuid = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c === 'x' ? r : (r&3|8)).toString(16); });
+const qdCartao = id => QD.cartoes.find(c => c.id === id);
+const qdNaLista = lista => QD.cartoes.filter(c => c.lista_id === lista && !c.arquivado).sort((a, b) => a.ordem - b.ordem);
+const qdPessoa = id => QD.pessoas.find(p => p.id === id) || (S.names[id] ? {id, ...S.names[id]} : null);
+const qdNomeP = id => { const p = qdPessoa(id); return p ? (p.apelido || primeiro(p.nome) || 'Alguém') : 'Alguém'; };
+const qdIniciais = id => { const p = qdPessoa(id) || {}; const w = String(p.apelido || p.nome || '?').trim().split(/\s+/); return ((w[0]||'?')[0] + (w.length > 1 ? w[w.length-1][0] : '')).toUpperCase(); };
+const qdAtrasado = c => !!c.prazo && !c.concluido && new Date(c.prazo) < new Date();
+const qdPrazoCls = c => { if (!c.prazo || c.concluido) return ''; if (qdAtrasado(c)) return 'atras'; const d = isoLocal(new Date(c.prazo)); return d === hoje() || d === somaDias(hoje(), 1) ? 'breve' : ''; };
+const qdDtTxt = iso => { const d = new Date(iso); return d.toLocaleDateString('pt-BR', {day:'2-digit', month:'2-digit'})+' '+d.toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'}); };
+const qdDtInp = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0,16); };
+const qdDtIso = v => { v = String(v||'').trim(); if (!v) return null; const d = new Date(v); return isNaN(d) ? null : d.toISOString(); };
+const qdFiltroAtivo = () => QD.f.meus || QD.f.resp || QD.f.etq || QD.f.atras || QD.f.arq;
+const qdVisivel = c => (QD.f.arq ? c.arquivado : !c.arquivado) && (!QD.f.meus || (c.responsaveis||[]).includes(S.uid)) && (!QD.f.resp || (c.responsaveis||[]).includes(QD.f.resp))
+  && (!QD.f.etq || (c.etiquetas||[]).includes(QD.f.etq)) && (!QD.f.atras || qdAtrasado(c));
+const qdEtiquetas = () => [...new Set([...QD_ETQ, ...QD.cartoes.flatMap(c => c.etiquetas || [])])];
+
+async function qdCarregar(){
+  if (!podeQuadro()) { QD.ok = false; return; }
+  try {
+    const [l, c, m, p] = await Promise.all([sb.from('midia_listas').select('*').order('ordem'), sb.from('midia_cartoes').select('*').order('ordem'),
+      sb.from('midia_comentarios').select('*').order('em'), sb.rpc('midia_agenda_pessoas')]);
+    QD.erro = !!(l.error || c.error); if (QD.erro) console.warn(l.error || c.error);
+    QD.listas = (l.data || []).sort((a, b) => a.ordem - b.ordem); QD.cartoes = c.data || []; QD.coms = m.data || [];
+    QD.pessoas = (!p.error && p.data && p.data.length) ? p.data
+      : Object.values(S.pessoas || {}).filter(x => (x.status || 'aprovado') === 'aprovado' && !x.banco && (x.papel === 'admin' || x.midia_agenda)).map(x => ({id:x.id, nome:x.nome, apelido:x.apelido}));
+    QD.pessoas.sort((a, b) => String(a.apelido || a.nome).localeCompare(String(b.apelido || b.nome), 'pt-BR'));
+  } catch(e){ console.warn(e); QD.erro = true; }
+  QD.ok = true;
+}
+function qdAbrirPendente(){ if (!QD.abrir || !QD.ok || S.tab !== 'quadro' || $('#dlg').open) return; const id = QD.abrir; QD.abrir = null; qdAbrir(id); }
+
+function viewQuadro(){
+  if (!podeQuadro()) return '<div class="empty">O Quadro da Mídia aparece para quem tem o cargo Mídia Agenda e para os administradores.</div>';
+  if (!QD.ok) { if (!QD.carregando) { QD.carregando = true; qdCarregar().finally(() => { QD.carregando = false; if (S.tab === 'quadro') { render(); qdAbrirPendente(); } }); }
+    return '<div class="empty">Carregando o quadro…</div>'; }
+  if (QD.abrir) setTimeout(qdAbrirPendente, 0);
+  const f = QD.f, nArq = QD.cartoes.filter(c => c.arquivado).length, nAtr = QD.cartoes.filter(c => !c.arquivado && qdAtrasado(c)).length;
+  let h = '<div class="bar"><h2 style="font-size:22px">📌 Quadro da Mídia</h2><span style="flex:1"></span><button class="btn small" data-qd-nova-col>+ Coluna</button></div>';
+  if (QD.erro) h += '<div class="notice">Não foi possível carregar tudo agora. Confira a internet e tente de novo.</div>';
+  h += '<div class="chips qd-filtros" role="group" aria-label="Filtros do quadro">'
+    + '<button class="chip" data-qd-f="meus" aria-pressed="'+f.meus+'">🙋 Meus cartões</button>'
+    + '<button class="chip" data-qd-f="atras" aria-pressed="'+f.atras+'">⏰ Atrasados'+(nAtr ? ' ('+nAtr+')' : '')+'</button>'
+    + '<select class="inp qd-fsel" data-qd-fsel="resp" aria-label="Filtrar por responsável"><option value="">👤 Responsável</option>'+QD.pessoas.concat([...new Set(QD.cartoes.flatMap(c => c.responsaveis || []))].filter(r => !QD.pessoas.some(p => p.id === r)).map(r => ({id:r, nome:qdNomeP(r)}))).map(p => '<option value="'+esc(p.id)+'"'+(f.resp === p.id ? ' selected' : '')+'>'+esc(p.apelido || p.nome)+'</option>').join('')+'</select>'
+    + '<select class="inp qd-fsel" data-qd-fsel="etq" aria-label="Filtrar por etiqueta"><option value="">🏷️ Etiqueta</option>'+qdEtiquetas().map(t => '<option'+(f.etq === t ? ' selected' : '')+'>'+esc(t)+'</option>').join('')+'</select>'
+    + (nArq || f.arq ? '<button class="chip" data-qd-f="arq" aria-pressed="'+f.arq+'">🗄️ Arquivados ('+nArq+')</button>' : '')
+    + (qdFiltroAtivo() ? '<button class="chip" data-qd-limpar>✕ Limpar</button>' : '') + '</div>';
+  if (!QD.listas.length) return h + '<div class="empty">Nenhuma coluna ainda. Toque em <b>+ Coluna</b> para começar.</div>';
+  const movel = !window.matchMedia || !matchMedia('(pointer:fine)').matches;
+  h += '<div class="qd-board" data-qd-board>' + QD.listas.map((l, li) => {
+    const todos = QD.f.arq ? QD.cartoes.filter(c => c.lista_id === l.id && c.arquivado).sort((a, b) => a.ordem - b.ordem) : qdNaLista(l.id);
+    const cs = todos.filter(qdVisivel);
+    return '<section class="qd-col" data-qd-col="'+esc(l.id)+'" aria-label="Coluna '+esc(l.nome)+'"><header class="qd-colh"><h3>'+esc(l.nome)+'</h3><span class="qd-n">'+cs.length+'</span>'
+      + (isAdm() ? '<span class="qd-coladm"><button class="qd-mini" data-qd-col-mv="'+esc(l.id)+'|-1" aria-label="Mover a coluna para a esquerda"'+(li ? '' : ' disabled')+'>◀</button><button class="qd-mini" data-qd-col-mv="'+esc(l.id)+'|1" aria-label="Mover a coluna para a direita"'+(li < QD.listas.length-1 ? '' : ' disabled')+'>▶</button><button class="qd-mini" data-qd-col-ed="'+esc(l.id)+'" aria-label="Renomear a coluna">✏️</button></span>' : '')
+      + '</header><div class="qd-cards" data-qd-drop="'+esc(l.id)+'">'
+      + (cs.length ? cs.map(c => qdCardHtml(c, l, todos, movel)).join('') : '<div class="qd-vazio">'+(qdFiltroAtivo() ? 'Nada com esse filtro.' : 'Nenhum cartão.')+'</div>')
+      + '</div>' + (QD.f.arq ? '' : '<button class="qd-add" data-qd-novo="'+esc(l.id)+'">+ Cartão</button>') + '</section>'; }).join('') + '</div>';
+  h += '<p class="hint qd-dica">'+(movel ? 'Deslize para o lado para ver as outras colunas. Use ↑ ↓ e "Mover para…" para organizar.' : 'Arraste os cartões entre as colunas, ou use ↑ ↓ e "Mover para…".')+'</p>';
+  return h;
+}
+function qdCardHtml(c, l, todos, movel){
+  const i = todos.findIndex(x => x.id === c.id), ck = c.checklist || [], feitos = ck.filter(x => x && x.ok).length, nCom = QD.coms.filter(m => m.cartao_id === c.id).length;
+  const pc = qdPrazoCls(c);
+  return '<article class="qd-card'+(c.concluido ? ' ok' : '')+'" id="qd-'+esc(c.id)+'" data-qd-card="'+esc(c.id)+'"'+(movel || c.arquivado ? '' : ' draggable="true"')+'>'
+    + ((c.etiquetas||[]).length ? '<div class="qd-etqs">'+c.etiquetas.map(t => '<span class="qd-etq" style="background:'+qdCor(t)+'">'+esc(t)+'</span>').join('')+'</div>' : '')
+    + '<button type="button" class="qd-tit" data-qd-abrir="'+esc(c.id)+'">'+(c.concluido ? '✅ ' : '')+esc(c.titulo)+'</button>'
+    + '<div class="qd-meta">'
+      + (c.prazo ? '<span class="qd-prazo '+pc+'" title="Prazo">'+(pc === 'atras' ? '⚠️ Atrasado · ' : '📅 ')+esc(qdDtTxt(c.prazo))+'</span>' : '')
+      + (ck.length ? '<span class="qd-ckp'+(feitos === ck.length ? ' cheio' : '')+'" title="Checklist">☑ '+feitos+'/'+ck.length+'</span>' : '')
+      + (nCom ? '<span title="Comentários">💬 '+nCom+'</span>' : '')
+      + (c.lembrete && !c.concluido ? '<span title="Lembrete">⏰</span>' : '')
+      + '<span class="qd-resp">'+(c.responsaveis||[]).map(id => '<span class="qd-av'+(id === S.uid ? ' eu' : '')+'" title="'+esc(qdNomeP(id))+'">'+esc(qdIniciais(id))+'</span>').join('')+'</span>'
+    + '</div>'
+    + (c.arquivado ? '<div class="qd-mov"><button type="button" class="btn ghost small" data-qd-desarq="'+esc(c.id)+'">Desarquivar</button></div>'
+      : '<div class="qd-mov"><button type="button" class="qd-mini" data-qd-sobe="'+esc(c.id)+'" aria-label="Subir"'+(i > 0 ? '' : ' disabled')+'>↑</button><button type="button" class="qd-mini" data-qd-desce="'+esc(c.id)+'" aria-label="Descer"'+(i < todos.length-1 ? '' : ' disabled')+'>↓</button>'
+      + '<select class="inp qd-movsel" data-qd-mover="'+esc(c.id)+'" aria-label="Mover para outra coluna"><option value="">Mover para…</option>'+QD.listas.filter(x => x.id !== l.id).map(x => '<option value="'+esc(x.id)+'">'+esc(x.nome)+'</option>').join('')+'</select></div>')
+    + '</article>';
+}
+
+// Gravações
+async function qdSalvar(id, campos, msg){
+  const r = await sb.from('midia_cartoes').update(campos).eq('id', id);
+  if (r.error) { falhaEscrita(r.error); return false; }
+  const c = qdCartao(id); if (c) Object.assign(c, campos); if (msg) toast(msg); return true;
+}
+async function qdRenumerar(l){ for (let k = 0; k < l.length; k++) if (l[k].ordem !== k + 1) { if (!await qdSalvar(l[k].id, {ordem:k + 1})) return false; } return true; }
+// Coloca o cartão na coluna "lista", antes do cartão "antesDe" (ou no fim).
+async function qdMover(id, lista, antesDe){
+  const c = qdCartao(id); if (!c) return;
+  let l = qdNaLista(lista).filter(x => x.id !== id);
+  if (new Set(l.map(x => x.ordem)).size < l.length) { if (!await qdRenumerar(l)) return; l = qdNaLista(lista).filter(x => x.id !== id); }
+  let ordem; const i = antesDe ? l.findIndex(x => x.id === antesDe) : -1;
+  if (i < 0) ordem = l.length ? l[l.length-1].ordem + 1 : 1;
+  else ordem = i === 0 ? l[0].ordem - 1 : (l[i-1].ordem + l[i].ordem) / 2;
+  const nomeL = (QD.listas.find(x => x.id === lista) || {}).nome || '';
+  if (await qdSalvar(id, {lista_id:lista, ordem}, c.lista_id !== lista ? 'Movido para '+nomeL : '')) render();
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest('button'); if (!t || !podeQuadro()) return; const ds = t.dataset;
+  if (ds.qdF) { QD.f[ds.qdF] = !QD.f[ds.qdF]; render(); return; }
+  if ('qdLimpar' in ds) { QD.f = {meus:false, resp:'', etq:'', atras:false, arq:false}; render(); return; }
+  if (ds.qdAbrir) { qdAbrir(ds.qdAbrir); return; }
+  if (ds.qdSobe || ds.qdDesce) { const id = ds.qdSobe || ds.qdDesce, c = qdCartao(id); if (!c) return; const l = qdNaLista(c.lista_id), i = l.findIndex(x => x.id === id);
+    t.disabled = true; if (ds.qdSobe && i > 0) await qdMover(id, c.lista_id, l[i-1].id); else if (ds.qdDesce && i < l.length-1) await qdMover(id, c.lista_id, l[i+2] ? l[i+2].id : null);
+    requestAnimationFrame(() => { const b = document.querySelector('[data-qd-'+(ds.qdSobe ? 'sobe' : 'desce')+'="'+id+'"]'); if (b && !b.disabled) b.focus(); }); return; }
+  if (ds.qdDesarq) { if (await qdSalvar(ds.qdDesarq, {arquivado:false}, 'Cartão desarquivado')) render(); return; }
+  if (ds.qdNovo) { const lista = ds.qdNovo, nl = (QD.listas.find(x => x.id === lista) || {}).nome || '';
+    abrir('<form><h2>Novo cartão</h2><p class="meta" style="margin-top:-8px">Coluna: <b>'+esc(nl)+'</b></p><label class="f" for="qdNt">Título</label><input class="inp" id="qdNt" name="titulo" required maxlength="200" autocomplete="off" placeholder="Ex.: Arte do culto de Natal">'
+      + '<label class="f" for="qdNp">Prazo (opcional)</label><input class="inp" id="qdNp" name="prazo" type="datetime-local">'
+      + '<div class="end"><button type="button" class="btn ghost" data-cancel>Cancelar</button><button class="btn" type="submit">Criar cartão</button></div></form>', async fd => {
+      const titulo = String(fd.get('titulo') || '').trim(); if (!titulo) { toast('Escreva o título.'); return false; }
+      const l = qdNaLista(lista), id = qdUuid();
+      const r = await sb.from('midia_cartoes').insert({id, lista_id:lista, titulo, ordem: l.length ? l[l.length-1].ordem + 1 : 1, prazo: qdDtIso(fd.get('prazo'))});
+      if (r.error) { falhaEscrita(r.error); return false; }
+      await qdCarregar(); toast('Cartão criado'); return true; }, b => b.querySelector('#qdNt').focus());
+    return; }
+  if ('qdNovaCol' in ds) { abrir('<form><h2>Nova coluna</h2><label class="f" for="qdCn">Nome da coluna</label><input class="inp" id="qdCn" name="nome" required maxlength="60" autocomplete="off" placeholder="Ex.: Revisar">'
+      + '<div class="end"><button type="button" class="btn ghost" data-cancel>Cancelar</button><button class="btn" type="submit">Criar coluna</button></div></form>', async fd => {
+      const nome = String(fd.get('nome') || '').trim(); if (!nome) return false;
+      const r = await sb.from('midia_listas').insert({id:qdUuid(), nome, ordem: QD.listas.length ? QD.listas[QD.listas.length-1].ordem + 1 : 1});
+      if (r.error) { falhaEscrita(r.error); return false; } await qdCarregar(); toast('Coluna criada'); return true; }, b => b.querySelector('#qdCn').focus());
+    return; }
+  if (ds.qdColMv && isAdm()) { const [id, dir] = ds.qdColMv.split('|'), i = QD.listas.findIndex(x => x.id === id), j = i + Number(dir); if (i < 0 || j < 0 || j >= QD.listas.length) return;
+    const nova = QD.listas.slice(); [nova[i], nova[j]] = [nova[j], nova[i]]; t.disabled = true;
+    for (let k = 0; k < nova.length; k++) if (nova[k].ordem !== k + 1) { const r = await sb.from('midia_listas').update({ordem:k + 1}).eq('id', nova[k].id); if (r.error) { falhaEscrita(r.error); break; } nova[k].ordem = k + 1; }
+    QD.listas = nova.sort((a, b) => a.ordem - b.ordem); render(); return; }
+  if (ds.qdColEd && isAdm()) { const l = QD.listas.find(x => x.id === ds.qdColEd); if (!l) return; const n = QD.cartoes.filter(c => c.lista_id === l.id).length;
+    abrir('<form><h2>Coluna</h2><label class="f" for="qdCr">Nome</label><input class="inp" id="qdCr" name="nome" required maxlength="60" value="'+esc(l.nome)+'">'
+      + '<div class="end" style="justify-content:space-between"><button type="button" class="btn danger" data-qd-col-rm="'+esc(l.id)+'"'+(n ? ' disabled title="Só dá para apagar uma coluna vazia"' : '')+'>Apagar coluna</button><span style="display:flex;gap:8px"><button type="button" class="btn ghost" data-cancel>Cancelar</button><button class="btn" type="submit">Salvar</button></span></div>'
+      + (n ? '<p class="hint">Para apagar, primeiro mova ou apague os '+n+' cartão(ões) desta coluna (inclusive os arquivados).</p>' : '') + '</form>', async fd => {
+      const nome = String(fd.get('nome') || '').trim(); if (!nome) return false;
+      const r = await sb.from('midia_listas').update({nome}).eq('id', l.id); if (r.error) { falhaEscrita(r.error); return false; } l.nome = nome; toast('Coluna renomeada'); return true; });
+    return; }
+  if (ds.qdColRm && isAdm()) { const l = QD.listas.find(x => x.id === ds.qdColRm); if (!l || !await confirmar('Apagar a coluna "'+l.nome+'"?')) return;
+    const r = await sb.from('midia_listas').delete().eq('id', l.id).select('id'); if (r.error || !(r.data||[]).length) { falhaEscrita(r.error || {message:'A coluna precisa estar vazia.'}); return; }
+    await qdCarregar(); $('#dlg').close(); toast('Coluna apagada'); return; }
+});
+document.addEventListener('change', async e => {
+  const t = e.target; if (!t.matches || !podeQuadro()) return;
+  if (t.matches('[data-qd-fsel]')) { QD.f[t.dataset.qdFsel] = t.value; render(); return; }
+  if (t.matches('[data-qd-mover]') && t.value) { t.disabled = true; await qdMover(t.dataset.qdMover, t.value, null); }
+});
+// Tocar no cartão (fora dos botões) abre o detalhe.
+document.addEventListener('click', e => { const c = e.target.closest('[data-qd-card]'); if (!c || e.target.closest('button,select,a,input')) return; qdAbrir(c.dataset.qdCard); });
+// Arrastar e soltar (computador).
+let qdArrastando = null;
+document.addEventListener('dragstart', e => { const c = e.target.closest && e.target.closest('[data-qd-card]'); if (!c) return; qdArrastando = c.dataset.qdCard; c.classList.add('arrastando'); try { e.dataTransfer.setData('text/plain', qdArrastando); e.dataTransfer.effectAllowed = 'move'; } catch(x){} });
+document.addEventListener('dragend', e => { qdArrastando = null; document.querySelectorAll('.qd-card.arrastando,.qd-cards.alvo').forEach(x => x.classList.remove('arrastando', 'alvo')); });
+document.addEventListener('dragover', e => { if (!qdArrastando) return; const z = e.target.closest && e.target.closest('[data-qd-col]'); if (!z) return; e.preventDefault();
+  document.querySelectorAll('.qd-cards.alvo').forEach(x => x !== z.querySelector('.qd-cards') && x.classList.remove('alvo')); z.querySelector('.qd-cards').classList.add('alvo'); });
+document.addEventListener('drop', async e => { if (!qdArrastando) return; const z = e.target.closest && e.target.closest('[data-qd-col]'); if (!z) return; e.preventDefault();
+  const id = qdArrastando; qdArrastando = null; const alvo = e.target.closest('[data-qd-card]');
+  let antes = null; if (alvo && alvo.dataset.qdCard !== id) { const r = alvo.getBoundingClientRect(); if (e.clientY < r.top + r.height/2) antes = alvo.dataset.qdCard;
+    else { const nx = alvo.nextElementSibling; antes = nx && nx.dataset.qdCard ? nx.dataset.qdCard : null; } }
+  if (antes === id) return; await qdMover(id, z.dataset.qdCol, antes); });
+
+// Detalhe do cartão
+const qdCkLinha = (it) => '<div class="qd-ck"><input type="checkbox" data-qd-ck-ok aria-label="Feito"'+(it.ok ? ' checked' : '')+'><input class="inp" data-qd-ck-t maxlength="200" value="'+esc(it.t)+'" aria-label="Item do checklist"><button type="button" class="qd-mini" data-qd-ck-rm aria-label="Tirar item">✕</button></div>';
+const qdComsHtml = id => { const l = QD.coms.filter(m => m.cartao_id === id);
+  return l.length ? l.map(m => '<div class="qd-com"><div class="meta"><b>'+esc(m.por_nome || qdNomeP(m.por))+'</b> · '+esc(fmtQuando(m.em))+((m.por === S.uid || isAdm()) ? ' <button type="button" class="qd-mini" data-qd-com-rm="'+esc(m.id)+'" aria-label="Apagar comentário">✕</button>' : '')+'</div><div class="qd-com-t">'+esc(m.texto)+'</div></div>').join('')
+    : '<p class="meta">Nenhum comentário ainda.</p>'; };
+function qdComsAtualizar(){ const b = document.querySelector('#qdComs'); if (b && QD.aberto) b.innerHTML = qdComsHtml(QD.aberto); }
+function qdAbrir(id){
+  const c = qdCartao(id); if (!c) { toast('Cartão não encontrado (pode ter sido apagado).'); return; }
+  QD.aberto = id; history.replaceState(null, '', '#quadro/'+id);
+  const etqs = [...new Set([...qdEtiquetas(), ...(c.etiquetas||[])])], resp = c.responsaveis || [];
+  const pessoas = QD.pessoas.concat(resp.filter(r => !QD.pessoas.some(p => p.id === r)).map(r => ({id:r, nome:qdNomeP(r)})));
+  abrir('<form class="qd-det"><h2>'+(c.arquivado ? '🗄️ ' : '')+'Cartão</h2>'
+    + '<label class="f" for="qdT">Título</label><input class="inp" id="qdT" name="titulo" required maxlength="200" value="'+esc(c.titulo)+'">'
+    + '<label class="f" for="qdL">Coluna</label><select class="inp" id="qdL" name="lista">'+opts(QD.listas, c.lista_id)+'</select>'
+    + '<label class="f" for="qdD">Descrição</label><textarea class="inp" id="qdD" name="descricao" maxlength="5000" placeholder="Detalhes, links, referências…">'+esc(c.descricao || '')+'</textarea>'
+    + '<div class="qd-2"><div><label class="f" for="qdP">Prazo</label><input class="inp" id="qdP" name="prazo" type="datetime-local" value="'+esc(qdDtInp(c.prazo))+'"></div>'
+    + '<div><label class="f" for="qdLb">Lembrete</label><input class="inp" id="qdLb" name="lembrete" type="datetime-local" value="'+esc(qdDtInp(c.lembrete))+'"></div></div>'
+    + '<p class="hint">No horário do lembrete, os responsáveis recebem um aviso no celular.</p>'
+    + '<fieldset class="qd-fs"><legend>Responsáveis</legend><div class="qd-opts">'+(pessoas.length ? pessoas.map(p => '<label class="qd-op"><input type="checkbox" name="resp" value="'+esc(p.id)+'"'+(resp.includes(p.id) ? ' checked' : '')+'> '+esc(p.apelido || p.nome)+'</label>').join('') : '<span class="meta">Ninguém com o cargo Mídia Agenda ainda.</span>')+'</div></fieldset>'
+    + '<fieldset class="qd-fs"><legend>Etiquetas</legend><div class="qd-opts">'+etqs.map(t => '<label class="qd-op qd-op-etq" style="--c:'+qdCor(t)+'"><input type="checkbox" name="etq" value="'+esc(t)+'"'+((c.etiquetas||[]).includes(t) ? ' checked' : '')+'> '+esc(t)+'</label>').join('')+'</div>'
+    + '<input class="inp" name="etqNova" maxlength="30" placeholder="Nova etiqueta (opcional)" aria-label="Nova etiqueta" style="margin-top:8px"></fieldset>'
+    + '<fieldset class="qd-fs"><legend>Checklist</legend><div id="qdCk">'+(c.checklist||[]).filter(x => x && x.t).map(qdCkLinha).join('')+'</div>'
+    + '<div class="qd-ck-novo"><input class="inp" id="qdCkNovo" maxlength="200" placeholder="Novo item" aria-label="Novo item do checklist"><button type="button" class="btn ghost small" data-qd-ck-add>Adicionar</button></div></fieldset>'
+    + '<label class="qd-op qd-concl"><input type="checkbox" name="concluido"'+(c.concluido ? ' checked' : '')+'> ✅ Concluído</label>'
+    + '<div class="end qd-acoes"><button type="button" class="btn ghost small" data-qd-arq="'+esc(id)+'">'+(c.arquivado ? 'Desarquivar' : '🗄️ Arquivar')+'</button><button type="button" class="btn danger small" data-qd-apagar="'+esc(id)+'">Apagar</button><span style="flex:1"></span>'
+    + '<button type="button" class="btn ghost" data-cancel>Fechar</button><button class="btn" type="submit">Salvar</button></div></form>'
+    + '<section class="qd-coms"><h3>💬 Comentários</h3><div id="qdComs">'+qdComsHtml(id)+'</div>'
+    + '<div class="qd-com-novo"><textarea class="inp" id="qdComTxt" maxlength="2000" rows="2" placeholder="Escreva um comentário…" aria-label="Novo comentário"></textarea><button type="button" class="btn small" data-qd-com-env="'+esc(id)+'">Enviar</button></div></section>',
+  async fd => {
+    const titulo = String(fd.get('titulo') || '').trim(); if (!titulo) { toast('Escreva o título.'); return false; }
+    const nova = String(fd.get('etqNova') || '').trim().slice(0, 30);
+    const checklist = [...document.querySelectorAll('#qdCk .qd-ck')].map(r => ({t:r.querySelector('[data-qd-ck-t]').value.trim(), ok:r.querySelector('[data-qd-ck-ok]').checked})).filter(x => x.t);
+    const pend = (document.querySelector('#qdCkNovo') || {}).value; if (pend && pend.trim()) checklist.push({t:pend.trim(), ok:false});
+    const lista = String(fd.get('lista') || c.lista_id);
+    const campos = {titulo, descricao:String(fd.get('descricao') || '').trim() || null, prazo:qdDtIso(fd.get('prazo')), lembrete:qdDtIso(fd.get('lembrete')),
+      responsaveis:fd.getAll('resp').map(String), etiquetas:[...new Set([...fd.getAll('etq').map(String), ...(nova ? [nova] : [])])], checklist, concluido:!!fd.get('concluido')};
+    if (lista !== c.lista_id) { const l = qdNaLista(lista); Object.assign(campos, {lista_id:lista, ordem: l.length ? l[l.length-1].ordem + 1 : 1}); }
+    const ok = await qdSalvar(id, campos, 'Cartão salvo'); if (ok) await qdCarregar(); return ok; });
+  const d = $('#dlg'); d.onclose = () => { QD.aberto = null; if (/^#quadro\//.test(location.hash)) history.replaceState(null, '', '#quadro'); render(); };
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest('button'); if (!t || !QD.aberto) return; const ds = t.dataset;
+  if ('qdCkAdd' in ds) { const i = $('#qdCkNovo'), v = i.value.trim(); if (!v) { i.focus(); return; } $('#qdCk').insertAdjacentHTML('beforeend', qdCkLinha({t:v, ok:false})); i.value = ''; i.focus(); return; }
+  if ('qdCkRm' in ds) { t.closest('.qd-ck').remove(); return; }
+  if (ds.qdComEnv) { const tx = $('#qdComTxt'), texto = tx.value.trim(); if (!texto) { tx.focus(); return; } t.disabled = true;
+    const eu = pessoaDe(S.uid) || {}; const r = await sb.from('midia_comentarios').insert({id:qdUuid(), cartao_id:ds.qdComEnv, texto, por:S.uid, por_nome:eu.apelido || primeiro(eu.nome) || null});
+    t.disabled = false; if (r.error) { falhaEscrita(r.error); return; } tx.value = ''; await qdCarregar(); qdComsAtualizar(); return; }
+  if (ds.qdComRm) { if (!await confirmar('Apagar este comentário?')) return; const r = await sb.from('midia_comentarios').delete().eq('id', ds.qdComRm); if (r.error) { falhaEscrita(r.error); return; } await qdCarregar(); qdComsAtualizar(); return; }
+  if (ds.qdArq) { const c = qdCartao(ds.qdArq); if (!c) return; if (!c.arquivado && !await confirmar('Arquivar o cartão "'+c.titulo+'"? Ele sai do quadro, mas dá para ver em "Arquivados" e desarquivar.')) return;
+    if (await qdSalvar(c.id, {arquivado:!c.arquivado}, c.arquivado ? 'Cartão desarquivado' : 'Cartão arquivado')) $('#dlg').close(); return; }
+  if (ds.qdApagar) { const c = qdCartao(ds.qdApagar); if (!c || !await confirmar('Apagar o cartão "'+c.titulo+'" e os comentários dele? Não dá para desfazer.')) return;
+    const r = await sb.from('midia_cartoes').delete().eq('id', c.id); if (r.error) { falhaEscrita(r.error); return; } QD.cartoes = QD.cartoes.filter(x => x.id !== c.id); toast('Cartão apagado'); $('#dlg').close(); return; }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'qdCkNovo') { e.preventDefault(); const b = document.querySelector('[data-qd-ck-add]'); if (b) b.click(); } });
 
 /* ---------- BATE-PAPO ---------- */
 // Só para pessoas aprovadas (com linha em "pessoas"). O banco também garante isso (RLS).
