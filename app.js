@@ -966,19 +966,44 @@ async function enviarCadastro(data, b){
     if (pessoaDe(S.uid)) toast('Cadastro aprovado: seu acesso já está liberado.'); else avisarAdmin();
   } catch(err){ falhaEscrita(err); if (b) b.disabled = false; }
 }
+/* ---------- INÍCIO: card "Próximo culto" (ou o próximo evento, se vier antes) + slogan ---------- */
+const maiusc1 = t => String(t||'').charAt(0).toUpperCase() + String(t||'').slice(1);
+const mapaDe = local => { const i = (S.cfg && S.cfg.info) || {}; const igreja = !local || /fam[ií]lia alcan|comunidade alcan/i.test(local);
+  const q = igreja ? (i.endereco || 'Família Alcançar Atibaia') : local + ' Atibaia SP'; return 'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(q); };
+function proxEvento(){
+  const fimEv = e => [e.dataFim, ...(e.dias || []), e.data].filter(Boolean).sort().pop();
+  return S.eventos.filter(e => e.data && fimEv(e) >= hoje()).map(e => ({e, d: e.data >= hoje() ? e.data : hoje()}))
+    .filter(x => !(x.d === hoje() && x.e.data === hoje() && horaPassou(x.d, x.e.hora)))
+    .sort((a, b) => a.d.localeCompare(b.d) || String(a.e.hora||'').localeCompare(String(b.e.hora||'')))[0] || null;
+}
+function cardProximo(lista, p){
+  const ev = proxEvento();
+  if (ev && (!p || ev.d < p)) { const e = ev.e;
+    return '<section class="hero prox" aria-label="Próximo evento"><div class="when">'+(ev.d === hoje() ? 'Hoje' : 'Próximo evento')+'</div><h2>'+esc(maiusc1(fmtDia(ev.d)))+'</h2>'
+      + (e.hora ? '<div class="prox-hora">🕒 '+esc(e.hora)+'</div>' : '') + '<p class="prox-nome">'+esc(e.titulo || 'Evento')+'</p>' + (e.local ? '<p class="meta">📍 '+esc(e.local)+'</p>' : '')
+      + '<div class="prox-bts"><a class="btn ghost" href="'+esc(mapaDe(e.local))+'" target="_blank" rel="noopener">📍 Como chegar</a><button class="btn" data-abrir="ev|'+esc(e.id)+'">Ver evento ›</button></div></section>'; }
+  if (!p) return '<div class="empty">Nenhum culto programado. Confira os dias de culto em Ajustes.</div>';
+  const cs = lista.filter(c => c.data === p);
+  const horas = cs.map(c => { const ci = cultoInfo(c.culto, p); return (ci.noite ? '🌙 ' : '☀️ ') + (ci.especial ? ci.nome + ' ' : '') + (ci.hora || ''); }).join(' · ');
+  const esp = [...new Set([...S.eventos.filter(e => e.data === p || (e.dias || []).includes(p)).map(e => e.titulo),
+    ...S.prox.filter(x => x.data === p && x.obs && String(x.obs).trim()).map(x => String(x.obs).trim())].filter(Boolean))];
+  return '<section class="hero prox" aria-label="Próximo culto"><div class="when">'+(p === hoje() ? 'Hoje' : 'Próximo culto')+'</div><h2>'+esc(maiusc1(fmtDia(p)))+'</h2>'
+    + '<div class="prox-hora">'+esc(horas)+'</div>' + esp.map(t => '<p class="prox-nome">✨ '+esc(t)+'</p>').join('')
+    + '<div class="prox-bts"><a class="btn ghost" href="'+esc(mapaDe(''))+'" target="_blank" rel="noopener">📍 Como chegar</a><button class="btn" data-ver-escala="'+p+'">Ver escala ›</button></div>'
+    + botoesDia(p) + '</section>';
+}
+const blocoSlogan = () => '<section class="slogan" aria-label="Refaça sua história"><h2><span class="s1">Refaça</span> <span class="s2">sua</span> <span class="s3">história</span><span class="s4">.</span></h2><p>Você é nosso convidado. <b>Vem e vê!</b></p></section>';
+document.addEventListener('click', e => { const b = e.target.closest('[data-ver-escala]'); if (!b) return; const d = b.dataset.verEscala;
+  S.tab = 'escala'; S.det = null; if (S.mes !== d.slice(0,7)) { S.mes = d.slice(0,7); S.mesEsc = []; assinarMes(); }
+  if (EF.ativo) Object.assign(EF, {ativo:false, lista:null, aberto:false}), S.filtro = 'todas';
+  guardarDiaAberto(d); history.replaceState(null, '', '#escala'); renderTabs(); render();
+  requestAnimationFrame(() => { const el = document.getElementById('dia-'+d); if (el) el.scrollIntoView({block:'start'}); else window.scrollTo(0,0); }); });
 function viewInicio(){
   const lista = listaCultos(hoje(), somaDias(hoje(), 120), S.prox).filter(c => !horaPassou(c.data, cultoInfo(c.culto, c.data).hora));
   const datas = [...new Set(lista.map(c=>c.data))].slice(0, 2);
-  const blocoDia = d => lista.filter(c=>c.data===d).map((c,i) => (i?'<hr class="div-culto">':'')+'<div class="culto-sec"><h3 class="culto-t'+(/noite/i.test(cultoInfo(c.culto).nome)?' noite':'')+'">'+esc(cultoTitulo(c))+'</h3>'+blocosCulto(S.prox, c)+'</div>').join('');
   let html = cardCadastro() + cardPush() + cardMeuProximo();
   if (isAdm() && pendentes().length) { const n = pendentes().length; html = '<button class="card pend" data-go="ajustes"><span>🔔 <b>'+n+' cadastro'+(n>1?'s':'')+' aguardando aprovação</b></span><span class="meta">Revisar ›</span></button>' + html; }
-  if (!datas.length) html += '<div class="empty">Nenhum culto programado. Confira os dias de culto em Ajustes.</div>';
-  else {
-    const [p, ...resto] = datas;
-    html += '<section class="hero" aria-label="Próximo culto"><div class="when">'+(p===hoje()?'Hoje':'Próximo culto')+'</div><h2>'+esc(fmtDia(p))+'</h2>'+blocoDia(p)+botoesDia(p)+'</section>';
-    if (resto.length) html += '<h2 class="section-title">Em seguida</h2><div class="mini-grid">' + resto.map(d =>
-      '<section class="mini"><h3>'+esc(fmtDia(d))+'</h3>'+blocoDia(d)+botoesDia(d)+'</section>').join('') + '</div>';
-  }
+  html += cardProximo(lista, datas[0]) + blocoSlogan();
   const evs = S.eventos.filter(e => (e.dataFim || e.data) >= hoje());
   const avs = avisosComuns().filter(a => !a.fixoFim);
   const fixos = avisosComuns().filter(a => a.fixoFim).sort((x, y) => x.fixoFim - y.fixoFim);
