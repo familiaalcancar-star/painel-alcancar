@@ -2788,6 +2788,7 @@ function cardSemana(w){
     + dias.map(d => '<div class="sem-dia'+(d === hoje() ? ' hoje' : '')+'"><div class="sem-d"><b>'+esc(diaSemana(d).slice(0,3).toUpperCase())+'</b>'+esc(dataBR(d).slice(0,5))+'</div><div class="sem-l">'
       + w.itens.filter(i => i.data === d).map(i => '<div class="sem-i"><b>'+esc(i.titulo)+'</b><span class="meta">'+[i.hora, i.local].filter(Boolean).map(esc).join(' · ')+'</span></div>').join('') + '</div></div>').join('')
     + (w.texto ? txtLongo(w.texto) : '')
+    + (podeExportar() ? '<div class="bar" style="margin:12px 0 0"><button class="btn small" data-sem-img="'+esc(w.id)+'">🖼️ Gerar imagem</button><button class="btn ghost small" data-sem-txt="'+esc(w.id)+'">📋 Copiar textos</button>'+(temAvisos() ? '<button class="btn ghost small" data-sem-canva="'+esc(w.id)+'">🎨 Abrir no Canva</button>' : '')+'</div>' : '')
     + (pode ? '<div class="bar" style="margin:10px 0 0"><button class="link" data-edit-semana="'+esc(w.id)+'">Editar</button><button class="link" data-del-aviso="'+esc(w.id)+'">Excluir</button></div>' : '') + '</article>';
 }
 // Na Início: o que ainda falta acontecer na semana atual (ou a próxima semana já publicada).
@@ -2818,12 +2819,14 @@ const lerItensSemana = (txt, de) => String(txt||'').split('\n').map(l => l.trim(
   return {data: ano+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'), titulo, hora: hora||'', local: local||''};
 });
 function formSemana(w){
+  if (!w) setTimeout(() => { const t = $('#sI'); if (t && !t.value.trim()) semPuxar(); }, 0);
   const seg = (() => { const d = new Date(hoje()+'T12:00:00'); d.setDate(d.getDate() - ((d.getDay()+6)%7)); return isoLocal(d); })();
   const de = w ? w.de : seg, ate = w ? w.ate : somaDias(seg, 6);
   abrir('<form><h2>'+(w?'Editar agenda da semana':'Nova agenda da semana')+'</h2>'
     + '<div class="row"><div><label class="f" for="sDe">De</label><input class="inp" id="sDe" type="date" name="de" required value="'+esc(de)+'"></div><div><label class="f" for="sAte">Até</label><input class="inp" id="sAte" type="date" name="ate" required value="'+esc(ate)+'"></div></div>'
     + '<label class="f" for="sI">Programação</label><textarea class="inp" id="sI" name="itens" required style="min-height:180px" placeholder="26/10 | Conexão Shalom | 20h00 | Nos lares&#10;27/10 | Ensaio do coro | 19h30 | Auditório">'+esc(w?(w.itens||[]).map(i => [dataBR(i.data).slice(0,5), i.titulo, i.hora, i.local].join(' | ')).join('\n'):'')+'</textarea>'
     + '<div class="hint">Uma atividade por linha: <b>data | nome | horário | local</b>. Horário e local são opcionais.</div>'
+    + '<div class="bar" style="margin:6px 0 0"><button type="button" class="btn ghost small" data-sem-puxar>⚡ Puxar cultos e eventos do período</button></div>'
     + '<label class="f" for="sX">Observação (opcional)</label><textarea class="inp" id="sX" name="texto" style="min-height:60px">'+esc(w?w.texto||'':'')+'</textarea>'
     + '<div class="end"><button type="button" class="btn ghost" data-cancel>Cancelar</button><button type="submit" class="btn">Publicar agenda</button></div></form>',
   async fd => {
@@ -2840,6 +2843,81 @@ function formSemana(w){
 document.addEventListener('click', e => { const t = e.target.closest('button'); if (!t) return;
   if ('novaSemana' in t.dataset && temAvisos()) formSemana();
   if (t.dataset.editSemana) formSemana(S.avisos.find(a => a.id === t.dataset.editSemana)); });
+
+/* ---------- AGENDA DA SEMANA: puxar da agenda, gerar imagem, copiar textos, abrir no Canva ---------- */
+const CANVA_AGENDA_PADRAO = 'https://canva.link/2cztddxh5lrbjlr';
+const horaBR = h => String(h||'').replace(/^(\d{1,2}):(\d{2})$/, (m, a, b) => Number(a)+'h'+(b === '00' ? '' : b));
+// Cultos (domingos e cultos extras da escala) e eventos do período, no formato "dd/mm | nome | horário | local".
+function semItensAuto(de, ate){
+  const it = [];
+  listaCultos(de, ate, (S.prox || []).filter(x => x.data >= de && x.data <= ate)).forEach(c => { const ci = cultoInfo(c.culto, c.data, S.prox);
+    it.push({data:c.data, titulo: ci.especial ? ci.nome : 'Culto da '+String(ci.base).toLowerCase(), hora: horaBR(ci.hora), local:'Família Alcançar'}); });
+  S.eventos.forEach(e => { const ds = [...new Set([e.data, ...(e.dias || [])])].filter(d => d && d >= de && d <= ate);
+    ds.forEach(d => { if (it.some(i => i.data === d && nrmT(e.titulo).startsWith(nrmT(i.titulo)))) return; it.push({data:d, titulo:e.titulo, hora:horaBR(e.hora), local:e.local || ''}); }); });
+  return it.sort((a, b) => a.data.localeCompare(b.data) || String(a.hora).localeCompare(String(b.hora), 'pt-BR', {numeric:true}));
+}
+function semPuxar(){ const f = $('#dlgBody form'); if (!f) return; const de = f.de.value, ate = f.ate.value; if (!de || !ate) return;
+  const it = semItensAuto(de, ate); f.itens.value = it.map(i => [dataBR(i.data).slice(0,5), i.titulo, i.hora, i.local].join(' | ')).join('\n');
+  toast(it.length ? 'Puxei '+it.length+' atividade'+(it.length>1?'s':'')+'. Confira, ajuste e publique.' : 'Não achei cultos nem eventos nesse período.'); }
+const semDiaNome = d => new Date(d+'T12:00:00').toLocaleDateString('pt-BR', {weekday:'long'}).replace('-feira', '');
+function semTexto(w){
+  const dias = [...new Set((w.itens||[]).map(i => i.data))].sort();
+  return ['*AGENDA DA SEMANA*', '_'+periodoSemana(w)+'_', '', ...dias.flatMap(d => ['📅 *'+maiusc1(semDiaNome(d))+' · '+dataBR(d).slice(0,5)+'*',
+    ...w.itens.filter(i => i.data === d).map(i => '• '+i.titulo+(i.hora ? ' · '+i.hora : '')+(i.local ? ' · '+i.local : '')), '']),
+    ...(w.texto ? [w.texto, ''] : []), 'Família Alcançar · Vem e vê! 💛'].join('\n');
+}
+async function semImagem(w){
+  await (document.fonts ? document.fonts.ready : Promise.resolve());
+  const W = 1080, P = 70, cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+  const F = (wt, px, fam) => wt+' '+px+'px '+(fam || 'Figtree')+', Arial, sans-serif';
+  const CORES = ['#1E88E5', '#FFC61A', '#3DAA35', '#F47216'];
+  const quebrar = (t, max, font) => { ctx.font = font; const out = []; let l = ''; String(t).split(' ').forEach(p => { const n = l ? l+' '+p : p; if (ctx.measureText(n).width > max && l) { out.push(l); l = p; } else l = n; }); if (l) out.push(l); return out; };
+  const dias = [...new Set((w.itens||[]).map(i => i.data))].sort();
+  const XT = P + 190, MAXT = W - XT - P;
+  const plano = dias.map(d => ({d, itens: w.itens.filter(i => i.data === d).map(i => ({t: quebrar(i.titulo, MAXT, F(700, 36)), m: [i.hora, i.local].filter(Boolean).join(' · ')}))}));
+  const altDia = x => Math.max(120, 28 + x.itens.reduce((s, i) => s + i.t.length*44 + (i.m ? 40 : 0) + 18, 0));
+  let H = 330 + plano.reduce((s, x) => s + altDia(x) + 20, 0) + (w.texto ? 40 + quebrar(w.texto, W - 2*P, F(500, 28)).length*38 : 0) + 150;
+  H = Math.max(H, 1350); cv.width = W; cv.height = H;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  CORES.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(i*W/4, 0, W/4, 12); ctx.fillRect(i*W/4, H-12, W/4, 12); });
+  try { const img = new Image(); img.src = 'logo.webp'; await img.decode(); const s = 150 / Math.max(img.width, img.height); ctx.drawImage(img, W - P - img.width*s, 50, img.width*s, img.height*s); } catch(e){}
+  ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = F(800, 78, 'Bricolage Grotesque'); ctx.fillText('AGENDA', P, 140); ctx.fillText('DA SEMANA', P, 222);
+  ctx.font = F(600, 32); const per = periodoSemana(w); const pw = ctx.measureText(per).width + 44;
+  ctx.fillStyle = '#FFC61A'; ctx.beginPath(); ctx.roundRect(P, 250, pw, 54, 27); ctx.fill(); ctx.fillStyle = '#0b0b0b'; ctx.fillText(per, P + 22, 288);
+  let y = 340;
+  plano.forEach((x, k) => { const h = altDia(x), cor = CORES[k % 4];
+    ctx.fillStyle = '#141414'; ctx.strokeStyle = '#2a2a2a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(P, y, W - 2*P, h, 26); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = cor; ctx.beginPath(); ctx.roundRect(P + 18, y + 18, 140, h - 36, 18); ctx.fill();
+    const escuro = cor === '#FFC61A'; ctx.fillStyle = escuro ? '#0b0b0b' : '#fff'; ctx.textAlign = 'center';
+    ctx.font = F(800, 30, 'Bricolage Grotesque'); ctx.fillText(semDiaNome(x.d).slice(0,3).toUpperCase(), P + 88, y + h/2 - 6);
+    ctx.font = F(600, 30); ctx.fillText(dataBR(x.d).slice(0,5), P + 88, y + h/2 + 32);
+    ctx.textAlign = 'left'; let yy = y + 28;
+    x.itens.forEach(i => { i.t.forEach(l => { yy += 44; ctx.font = F(700, 36); ctx.fillStyle = '#fff'; ctx.fillText(l, XT, yy); });
+      if (i.m) { yy += 40; ctx.font = F(500, 28); ctx.fillStyle = '#bdbdbd'; ctx.fillText(i.m, XT, yy); } yy += 18; });
+    y += h + 20; });
+  if (w.texto) { y += 20; ctx.font = F(500, 28); ctx.fillStyle = '#d0d0d0'; quebrar(w.texto, W - 2*P, F(500, 28)).forEach(l => { y += 38; ctx.fillText(l, P, y); }); }
+  ctx.textAlign = 'center'; ctx.font = F(700, 34, 'Bricolage Grotesque'); ctx.fillStyle = '#fff'; ctx.fillText('VEM E VÊ!', W/2, H - 92);
+  ctx.font = F(500, 24); ctx.fillStyle = '#9a9a9a'; ctx.fillText('Família Alcançar · Atibaia/SP', W/2, H - 54);
+  return new Promise(ok => cv.toBlob(ok, 'image/png'));
+}
+async function semCompartilharImg(w, b){
+  const t0 = b.textContent; b.disabled = true; b.textContent = 'Gerando…';
+  try { const blob = await semImagem(w), arq = 'agenda-semana-'+w.de+'.png', file = new File([blob], arq, {type:'image/png'});
+    if (navigator.canShare && navigator.canShare({files:[file]})) { try { await navigator.share({files:[file], title:'Agenda da semana'}); return; } catch(e){ if (e && e.name === 'AbortError') return; } }
+    await baixar(arq, blob);
+  } catch(e){ console.warn(e); toast('Não foi possível gerar a imagem agora.'); }
+  finally { b.disabled = false; b.textContent = t0; }
+}
+async function semCopiar(t){ try { await navigator.clipboard.writeText(t); return true; } catch(e){ return false; } }
+document.addEventListener('click', async e => { const b = e.target.closest('button'); if (!b) return;
+  if ('semPuxar' in b.dataset) { semPuxar(); return; }
+  const id = b.dataset.semImg || b.dataset.semTxt || b.dataset.semCanva; if (!id) return; const w = S.avisos.find(a => a.id === id); if (!w) return;
+  if (b.dataset.semImg) return semCompartilharImg(w, b);
+  const t = semTexto(w);
+  if (b.dataset.semTxt) { if (await semCopiar(t)) toast('Agenda copiada. Cole no WhatsApp.'); else abrir('<form><h2>Agenda da semana</h2><textarea class="inp" readonly style="min-height:320px">'+esc(t)+'</textarea><div class="end"><button type="button" class="btn ghost" data-cancel>Fechar</button></div></form>', async () => true); return; }
+  const link = (S.cfg && S.cfg.canvaAgenda) || CANVA_AGENDA_PADRAO; const ok = await semCopiar(t);
+  toast(ok ? 'Textos copiados. No Canva, cole nos campos do modelo.' : 'Abrindo o modelo no Canva.'); window.open(link, '_blank', 'noopener');
+});
 function formAviso(a){
   const alvo = [{id:'',nome:'Geral (todas)'}, ...conexoes().filter(c=>podeConexao(c.id))];
   abrir('<form><h2>'+(a?'Editar aviso':'Novo aviso')+'</h2><label class="f" for="aT">Título</label><input class="inp" id="aT" name="titulo" required maxlength="120" value="'+esc(a?a.titulo:'')+'">'
@@ -2974,6 +3052,7 @@ function viewAjustes(){
     + '<label class="f" for="cC">Conexões</label><textarea class="inp" id="cC" name="conexoes">'+esc(conexoes().map(x=>x.nome).join('\n'))+'</textarea><div class="hint">Uma por linha. A ordem alfabética é automática.</div>'
     + '<label class="f" for="cU">Cultos</label><textarea class="inp" id="cU" name="cultos">'+esc(cultos().map(x=>x.nome+(x.hora?' | '+x.hora:'')).join('\n'))+'</textarea><div class="hint">Um por linha, no formato Nome | horário. Ex.: Manhã | 10h</div>'
     + '<label class="f" for="cIg">Link do Instagram</label><input class="inp" id="cIg" name="instagram" type="url" value="'+esc(((c.redes||{}).instagram)||'')+'">'
+    + '<label class="f" for="cCv">Modelo da agenda da semana no Canva</label><input class="inp" id="cCv" name="canvaAgenda" type="url" placeholder="https://canva.link/…" value="'+esc(c.canvaAgenda||'')+'"><div class="hint">Link de edição do modelo. Aparece no botão “🎨 Abrir no Canva” da Agenda da semana.</div>'
     + '<label class="f" for="cYt">Link do YouTube</label><input class="inp" id="cYt" name="youtube" type="url" value="'+esc(((c.redes||{}).youtube)||'')+'">'
     + '<label class="f" for="cDs">Postagens em destaque (opcional)</label><textarea class="inp" id="cDs" name="destaques" placeholder="Título | link do post ou vídeo">'+esc(((c.destaques)||[]).map(d=>d.titulo+' | '+d.link).join('\n'))+'</textarea><div class="hint">Uma por linha, no formato Título | link. Aparecem na tela inicial, em “Redes sociais”.</div>'
     + '<label class="f">Dias de culto</label><div class="chips">'+DIAS.map((d,i)=>'<label class="chip"><input type="checkbox" name="dia" value="'+i+'"'+(diasCulto().includes(i)?' checked':'')+'> '+d+'</label>').join('')+'</div>'
@@ -3126,6 +3205,7 @@ document.addEventListener('submit', async e => {
     cultos: lines('cultos').map(l => { const [n,h] = l.split('|').map(s=>s.trim()); return {id:slug(n), nome:n, hora:h||''}; }),
     diasCulto: fd.getAll('dia').map(Number),
     redes: {...(old.redes||{}), instagram:String(fd.get('instagram')||'').trim(), youtube:String(fd.get('youtube')||'').trim()},
+    canvaAgenda: String(fd.get('canvaAgenda')||'').trim(),
     destaques: lines('destaques').map(l => { const k = l.lastIndexOf('|'); return k > 0 ? {titulo:l.slice(0,k).trim(), link:l.slice(k+1).trim()} : null; }).filter(Boolean) };
   const wpp = String(fd.get('whatsAdm')||'').replace(/\D/g,'');
   const b = e.target.querySelector('[type=submit]'); b.disabled = true;
