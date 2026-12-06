@@ -14,3 +14,6 @@
 /* Avisos maiores (pedido 29/11): faixa mais alta e destaque maior, centralizado */
 #altarStrip{max-height:30vh;font-weight:600;line-height:1.15}
 #altarFull{font-weight:700;line-height:1.12;padding:6vh 6vw}
+
+.tempo-def{margin-top:14px;display:grid;gap:8px}.tempo-def form{display:flex;flex-direction:row!important;gap:8px}.tempo-def input{flex:1;min-width:0}.tempo-def .muted{margin:0}
+.editrow{grid-template-columns:1fr 84px 112px;align-items:end}.editrow label{margin:8px 0 0}@media(max-width:520px){.editrow{grid-template-columns:1fr 1fr}.editrow label:first-child{grid-column:1/-1}}
