@@ -713,3 +713,4 @@ tr.busca-achado th,tr.busca-achado td{background:var(--gold-soft)}
 .slogan h2{font-size:clamp(46px,15vw,76px);font-weight:800;text-transform:uppercase;letter-spacing:-.01em;line-height:.95;margin:16px 0 0;color:#fff}
 .slogan .sl-dest{display:inline-block;background:#E8C93E;color:#0b0b0b;padding:2px 12px 0;border-radius:10px;margin-top:4px}
 .slogan p{margin:18px 0 0;font-size:17px;line-height:1.5;color:var(--muted)}
+.ck-pend .ck-equip-t{border-color:rgba(255,198,26,.55)}

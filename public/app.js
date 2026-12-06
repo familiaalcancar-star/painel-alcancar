@@ -2235,7 +2235,13 @@ function viewCheckin(){
       + '<div class="ck-equip-lista"'+(aberto ? '' : ' hidden')+'>'
       + est.map(({i, uso}) => '<div class="ck-estoque'+(uso > i.estoque ? ' passou' : uso >= i.estoque ? ' cheio' : '')+'">'+esc(ckPlural(i.nome))+': <b>'+uso+'</b> de '+i.estoque+' em uso'+(uso > i.estoque ? ' · ⚠️ passou do total!' : '')+'</div>').join('')
       + '</div></div>'; }
-  if (pend.length) h += '<div class="card ck-pendentes"><h3>Ainda não devolvido</h3>'+pend.map(p => '<div>'+esc(p.nome)+' ×'+p.qtd+' — <b>'+esc(p.quem)+'</b></div>').join('')+'</div>';
+  // Recolhido como os Equipamentos: "⏳ Ainda não devolvido · N itens ▸"; aberto, agrupa por pessoa.
+  if (pend.length) { const ab = ckRecAberto('ckPendAberto'), porQuem = {};
+    pend.forEach(p => (porQuem[p.quem] ||= []).push(p.nome + (p.qtd > 1 ? ' ×'+p.qtd : '')));
+    h += '<div class="ck-equip ck-pend"><button type="button" class="ck-equip-t" data-ck-rec="ckPendAberto" aria-expanded="'+ab+'">⏳ Ainda não devolvido · <b>'+pend.length+'</b> '+(pend.length === 1 ? 'item' : 'itens')+' · '+Object.keys(porQuem).length+' '+(Object.keys(porQuem).length === 1 ? 'pessoa' : 'pessoas')+'<span class="ck-equip-seta">'+(ab ? '▾' : '▸')+'</span></button>'
+      + '<div class="ck-equip-lista"'+(ab ? '' : ' hidden')+'>'
+      + Object.entries(porQuem).map(([q, its]) => '<div class="ck-estoque"><b>'+esc(q)+'</b>: '+esc(its.join(', '))+'</div>').join('')
+      + '</div></div>'; }
   b.grupos.forEach(g => {
     h += '<div class="card ckg" data-busca-grupo="ckBusca"><h3>'+esc(g.area)+(g.conexao?' <small class="meta">· '+esc(g.conexao)+'</small>':'')+'</h3>'
       + g.rows.map(r => '<div data-busca-de="ckBusca" data-busca="'+esc(ckChaveBusca(r.nome || (M[r.k]||{}).nome, g.area, r.fn))+'">'+ckLinha(r.k, r.nome, r.fn, M[r.k], g.id)+'</div>').join('') + '</div>';
@@ -2246,6 +2252,10 @@ function viewCheckin(){
   return h;
 }
 function ckEquipAberto(){ try { return localStorage.getItem('ckEquipAberto') === '1'; } catch(e){ return false; } }
+function ckRecAberto(k){ try { return localStorage.getItem(k) === '1'; } catch(e){ return false; } }
+document.addEventListener('click', e => { const b = e.target.closest('[data-ck-rec]'); if (!b) return; const l = b.parentElement.querySelector('.ck-equip-lista'), ab = l.hidden;
+  l.hidden = !ab; b.setAttribute('aria-expanded', String(ab)); b.querySelector('.ck-equip-seta').textContent = ab ? '▾' : '▸';
+  try { localStorage.setItem(b.dataset.ckRec, ab ? '1' : '0'); } catch(err){} });
 document.addEventListener('click', e => { const b = e.target.closest('[data-ck-equip]'); if (!b) return; const l = b.parentElement.querySelector('.ck-equip-lista'), ab = l.hidden;
   l.hidden = !ab; b.setAttribute('aria-expanded', String(ab)); b.querySelector('.ck-equip-seta').textContent = ab ? '▾' : '▸';
   try { localStorage.setItem('ckEquipAberto', ab ? '1' : '0'); } catch(err){} });

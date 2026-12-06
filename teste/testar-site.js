@@ -234,7 +234,7 @@ const conferir = (cond, msg) => { if (cond) { ok++; console.log('  ok  ' + msg);
   const itens0 = await p.evaluate(k => window.__TABELAS.checkin_marcas.find(m => m.chave === k).itens.map(i => i.nome+'×'+i.ret).join(','), k0);
   conferir(itens0 === 'Crachá×1,Colete×1,Bastão de luz×1,Rádio×1', 'check-in marca os itens padrão como entregues');
   conferir((await p.textContent('.ck2 >> nth=0')).includes('Check-in por Augusto') && (await p.textContent('.ck2 >> nth=0')).includes('Entregue por Augusto'), 'check-in e "Entregue" mostram quem marcou e a hora');
-  conferir(!!(await p.$('.ck2.pend')) && (await p.textContent('.ck2.pend .ck2-falta')).includes('Rádio ×1') && (await p.textContent('.ck-pendentes')).includes('Ainda não devolvido'), 'linha amarela com "Falta" e resumo "Ainda não devolvido"');
+  conferir(!!(await p.$('.ck2.pend')) && (await p.textContent('.ck2.pend .ck2-falta')).includes('Rádio ×1') && (await p.textContent('.ck-pend')).includes('Ainda não devolvido'), 'linha amarela com "Falta" e resumo "Ainda não devolvido"');
   await p.click('label:has(input[data-ck-ent="'+k0+'|Bastão de luz"])'); await p.waitForTimeout(250);
   conferir(await p.evaluate(k => window.__TABELAS.checkin_marcas.find(m => m.chave === k).itens.find(i => i.nome === 'Bastão de luz').ret === 0, k0), 'dá para desmarcar um item padrão (não entregue)');
   await p.click('[data-ck-add="'+k0+'"]'); await p.waitForSelector('#dlg[open] #ckIN'); await p.click('[data-ck-escolhe="Rádio"]'); await p.fill('#ckIQ', '7'); await p.click('#dlg [type=submit]'); await p.waitForTimeout(400);
@@ -246,7 +246,7 @@ const conferir = (cond, msg) => { if (cond) { ok++; console.log('  ok  ' + msg);
   conferir(!(await p.isVisible('.ck-equip-lista')) && (await p.textContent('.ck-equip-seta')) === '▸' && await p.evaluate(() => localStorage.getItem('ckEquipAberto') === '0'), 'tocar de novo fecha (lembra fechado)');
   for (const nome of ['Crachá','Colete','Rádio']) { await p.click('label:has(input[data-ck-devol="'+k0+'|'+nome+'"])'); await p.waitForTimeout(150); }
   await p.waitForTimeout(250);
-  conferir(!!(await p.$('.ck2.ok')) && !(await p.$('.ck-pendentes')) && (await p.textContent('.ck-estoque')).includes('Rádios: 0 de 6'), 'devolveu tudo: linha verde, sem pendências');
+  conferir(!!(await p.$('.ck2.ok')) && !(await p.$('.ck-pend')) && (await p.textContent('.ck-estoque')).includes('Rádios: 0 de 6'), 'devolveu tudo: linha verde, sem pendências');
   conferir((await p.textContent('.ck2 >> nth=0')).includes('Devolvido por Augusto') && await p.evaluate(k => { const it = window.__TABELAS.checkin_marcas.find(m => m.chave === k).itens.find(i => i.nome === 'Crachá'); return it.ret_nome === 'Augusto' && it.dev_nome === 'Augusto' && !!it.dev_em; }, k0), '"Devolvido" mostra quem marcou e a hora');
   await p.click('[data-ck-add="'+k0+'"]'); await p.waitForSelector('#dlg[open] #ckIN'); await p.fill('#ckIN', 'Chave da sala'); await p.check('#dlg input[name="salvar"]'); await p.click('#dlg [type=submit]'); await p.waitForTimeout(400);
   conferir(await p.evaluate(() => window.__TABELAS.checkin_itens.some(i => i.nome === 'Chave da sala')) && (await p.textContent('.ck2-falta')).includes('Chave da sala ×1'), 'item digitado na hora (e salvo na lista)');
