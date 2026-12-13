@@ -1,4 +1,4 @@
--- Temporizador (06/12/2026): "Definir tempo" (ex.: 37 min) e etapa que conta até um horário (ex.: até 11:15; passou, fica negativo).
+-- Temporizador (06/12/2026; trava de 6 h em 13/12/2026): "Definir tempo" (ex.: 37 min) e etapa que conta até um horário (ex.: até 11:15; passou, fica negativo).
 create or replace function public.temporizador_comando(p_acao text, p_dados jsonb, p_revision integer, p_id text)
  returns jsonb language plpgsql security definer set search_path to 'public' as $function$
 declare t temporizador; s jsonb; idx int; tx text; md text; amt int; e jsonb; clean jsonb := '[]'; nm text; mi int; sv text; at text;
@@ -36,7 +36,10 @@ begin
     at := s->'stages'->idx->>'ate';
     s := (s - 'alvo') || jsonb_build_object('index', idx, 'title', s->'stages'->idx->>'name', 'remaining', coalesce((s->'stages'->idx->>'minutes')::int, 0) * 60,
                                  'running', false, 'message', '', 'mode', 'off');
-    if at ~ '^([01]\d|2[0-3]):[0-5]\d$' then
+    -- Horário da etapa só vale se estiver a no máximo 6 h (para frente ou para trás) de agora:
+    -- evita que a programação da noite (ex.: até 22:10) dispare 13 h de contagem no culto da manhã.
+    if at ~ '^([01]\d|2[0-3]):[0-5]\d$'
+       and abs(extract(epoch from (((clock_timestamp() at time zone 'America/Sao_Paulo')::date + at::time) at time zone 'America/Sao_Paulo')) - agora) <= 21600 then
       s := s || jsonb_build_object('alvo', extract(epoch from (((clock_timestamp() at time zone 'America/Sao_Paulo')::date + at::time) at time zone 'America/Sao_Paulo')));
       s := s || jsonb_build_object('remaining', (s->>'alvo')::double precision - agora);
     end if;
