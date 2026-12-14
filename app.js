@@ -2883,7 +2883,7 @@ function semTexto(w){
   const dias = [...new Set((w.itens||[]).map(i => i.data))].sort();
   return ['*AGENDA DA SEMANA*', '_'+periodoSemana(w)+'_', '', ...dias.flatMap(d => ['📅 *'+maiusc1(semDiaNome(d))+' · '+dataBR(d).slice(0,5)+'*',
     ...w.itens.filter(i => i.data === d).map(i => '• '+i.titulo+(i.hora ? ' · '+i.hora : '')+(i.local ? ' · '+i.local : '')), '']),
-    ...(w.texto ? [w.texto, ''] : []), 'Família Alcançar · Vem e vê! 💛'].join('\n');
+    ...(w.texto ? [w.texto, ''] : []), '*Refaça tua história.* 💛 Família Alcançar'].join('\n');
 }
 async function semImagem(w){
   await (document.fonts ? document.fonts.ready : Promise.resolve());
@@ -2915,7 +2915,11 @@ async function semImagem(w){
       if (i.m) { yy += 40; ctx.font = F(500, 28); ctx.fillStyle = '#bdbdbd'; ctx.fillText(i.m, XT, yy); } yy += 18; });
     y += h + 20; });
   if (w.texto) { y += 20; ctx.font = F(500, 28); ctx.fillStyle = '#d0d0d0'; quebrar(w.texto, W - 2*P, F(500, 28)).forEach(l => { y += 38; ctx.fillText(l, P, y); }); }
-  ctx.textAlign = 'center'; ctx.font = F(700, 34, 'Bricolage Grotesque'); ctx.fillStyle = '#fff'; ctx.fillText('VEM E VÊ!', W/2, H - 92);
+  // Slogan da igreja, como no site: "REFAÇA TUA" + "HISTÓRIA" na faixa amarela.
+  { ctx.font = F(800, 38, 'Bricolage Grotesque'); const a = 'REFAÇA TUA ', b = 'HISTÓRIA', wa = ctx.measureText(a).width, wb = ctx.measureText(b).width, x0 = W/2 - (wa + wb + 24)/2, yb = H - 92;
+    ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.fillText(a, x0, yb);
+    ctx.fillStyle = '#FFC61A'; ctx.beginPath(); ctx.roundRect(x0 + wa, yb - 38, wb + 24, 50, 10); ctx.fill();
+    ctx.fillStyle = '#0b0b0b'; ctx.fillText(b, x0 + wa + 12, yb); ctx.textAlign = 'center'; }
   ctx.font = F(500, 24); ctx.fillStyle = '#9a9a9a'; ctx.fillText('Família Alcançar · Atibaia/SP', W/2, H - 54);
   return new Promise(ok => cv.toBlob(ok, 'image/png'));
 }
