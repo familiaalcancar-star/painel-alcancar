@@ -2863,8 +2863,12 @@ document.addEventListener('click', e => { const t = e.target.closest('button'); 
 const CANVA_AGENDA_PADRAO = 'https://canva.link/2cztddxh5lrbjlr';
 const horaBR = h => String(h||'').replace(/^(\d{1,2}):(\d{2})$/, (m, a, b) => Number(a)+'h'+(b === '00' ? '' : b));
 // Cultos (domingos e cultos extras da escala) e eventos do período, no formato "dd/mm | nome | horário | local".
+const recorrentes = () => (S.cfg && Array.isArray(S.cfg.recorrentes) && S.cfg.recorrentes) || [];
 function semItensAuto(de, ate){
   const it = [];
+  // Atividades fixas (Ajustes → "Atividades fixas da semana"), ex.: todo domingo, Acompanhamento Inicial às 17h.
+  for (let d = de; d <= ate; d = somaDias(d, 1)) { const dw = new Date(d+'T12:00:00').getDay();
+    recorrentes().filter(r => r.dia === dw).forEach(r => it.push({data:d, titulo:r.titulo, hora:r.hora, local:r.local})); }
   listaCultos(de, ate, (S.prox || []).filter(x => x.data >= de && x.data <= ate)).forEach(c => { const ci = cultoInfo(c.culto, c.data, S.prox);
     it.push({data:c.data, titulo: ci.especial ? ci.nome : 'Culto da '+String(ci.base).toLowerCase(), hora: horaBR(ci.hora), local:'Família Alcançar'}); });
   S.eventos.forEach(e => { const ds = [...new Set([e.data, ...(e.dias || [])])].filter(d => d && d >= de && d <= ate);
@@ -3067,6 +3071,7 @@ function viewAjustes(){
     + '<label class="f" for="cC">Conexões</label><textarea class="inp" id="cC" name="conexoes">'+esc(conexoes().map(x=>x.nome).join('\n'))+'</textarea><div class="hint">Uma por linha. A ordem alfabética é automática.</div>'
     + '<label class="f" for="cU">Cultos</label><textarea class="inp" id="cU" name="cultos">'+esc(cultos().map(x=>x.nome+(x.hora?' | '+x.hora:'')).join('\n'))+'</textarea><div class="hint">Um por linha, no formato Nome | horário. Ex.: Manhã | 10h</div>'
     + '<label class="f" for="cIg">Link do Instagram</label><input class="inp" id="cIg" name="instagram" type="url" value="'+esc(((c.redes||{}).instagram)||'')+'">'
+    + '<label class="f" for="cRec">Atividades fixas da semana</label><textarea class="inp" id="cRec" name="recorrentes" rows="4" placeholder="domingo | 17h | Acompanhamento Inicial | Sala 01">'+esc(recorrentes().map(r => [DIAS[r.dia], r.hora, r.titulo, r.local].join(' | ')).join('\n'))+'</textarea><div class="hint">Uma por linha: <b>dia | horário | nome | local</b>. Entram sozinhas na “Agenda da semana” toda vez que ela for gerada.</div>'
     + '<label class="f" for="cCv">Modelo da agenda da semana no Canva</label><input class="inp" id="cCv" name="canvaAgenda" type="url" placeholder="https://canva.link/…" value="'+esc(c.canvaAgenda||'')+'"><div class="hint">Link de edição do modelo. Aparece no botão “🎨 Abrir no Canva” da Agenda da semana.</div>'
     + '<label class="f" for="cYt">Link do YouTube</label><input class="inp" id="cYt" name="youtube" type="url" value="'+esc(((c.redes||{}).youtube)||'')+'">'
     + '<label class="f" for="cDs">Postagens em destaque (opcional)</label><textarea class="inp" id="cDs" name="destaques" placeholder="Título | link do post ou vídeo">'+esc(((c.destaques)||[]).map(d=>d.titulo+' | '+d.link).join('\n'))+'</textarea><div class="hint">Uma por linha, no formato Título | link. Aparecem na tela inicial, em “Redes sociais”.</div>'
@@ -3221,6 +3226,8 @@ document.addEventListener('submit', async e => {
     diasCulto: fd.getAll('dia').map(Number),
     redes: {...(old.redes||{}), instagram:String(fd.get('instagram')||'').trim(), youtube:String(fd.get('youtube')||'').trim()},
     canvaAgenda: String(fd.get('canvaAgenda')||'').trim(),
+    recorrentes: String(fd.get('recorrentes')||'').split('\n').map(l => l.split('|').map(t => t.trim())).filter(c => c[0] && c[2])
+      .map(([d, hora, titulo, local]) => ({dia: DIAS.findIndex(n => semAcento(n).startsWith(semAcento(d.toLowerCase()).slice(0,3))), hora:hora||'', titulo, local:local||''})).filter(r => r.dia >= 0),
     destaques: lines('destaques').map(l => { const k = l.lastIndexOf('|'); return k > 0 ? {titulo:l.slice(0,k).trim(), link:l.slice(k+1).trim()} : null; }).filter(Boolean) };
   const wpp = String(fd.get('whatsAdm')||'').replace(/\D/g,'');
   const b = e.target.querySelector('[type=submit]'); b.disabled = true;
