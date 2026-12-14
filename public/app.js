@@ -62,6 +62,7 @@ const ehLouvor = n => /^louvor$/i.test(String(n||'').trim());
 const areas = () => { const l = (S.cfg && S.cfg.areas) || []; return [...l.filter(a => !ehLouvor(a.nome)), ...l.filter(a => ehLouvor(a.nome))]; };
 const semLouvor = rows => rows.filter(r => !ehLouvor(r.area));
 const diasCulto = () => (S.cfg && S.cfg.diasCulto) || [0];
+const semCulto = () => (S.cfg && Array.isArray(S.cfg.semCulto) && S.cfg.semCulto) || [];
 const conexaoNome = id => (conexoes().find(c=>c.id===id)||{}).nome || '';
 const conexoesDe = x => !x ? [] : (x.conexoes && x.conexoes.length ? x.conexoes : (x.conexao ? [x.conexao] : []));
 const conexoesTxt = x => conexoesDe(x).map(conexaoNome).filter(Boolean).join(' e ');
@@ -407,6 +408,7 @@ function listaCultos(ini, fim, escalas){
     if (diasCulto().includes(new Date(d+'T12:00:00').getDay())) cultos().forEach(c => set.set(d+'_'+c.id, {data:d, culto:c.id}));
   }
   escalas.forEach(x => { if (x.data>=ini && x.data<=fim) set.set(x.data+'_'+x.culto, {data:x.data, culto:x.culto}); });
+  semCulto().forEach(k => set.delete(k));   // cultos cancelados (ex.: "2026-12-20_manha"), em Ajustes → config.semCulto
   const ord = id => { const i = cultos().findIndex(c=>c.id===id); return i<0?99:i; };
   return [...set.values()].sort((a,b) => a.data===b.data ? ord(a.culto)-ord(b.culto) : a.data.localeCompare(b.data));
 }
