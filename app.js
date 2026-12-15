@@ -63,6 +63,8 @@ const areas = () => { const l = (S.cfg && S.cfg.areas) || []; return [...l.filte
 const semLouvor = rows => rows.filter(r => !ehLouvor(r.area));
 const diasCulto = () => (S.cfg && S.cfg.diasCulto) || [0];
 const semCulto = () => (S.cfg && Array.isArray(S.cfg.semCulto) && S.cfg.semCulto) || [];
+// Cultos que existem num dia (sem os cancelados): ex.: 20/12 só a noite.
+const cultosDoDia = d => { const l = listaCultos(d, d, todasEscalas()).map(c => c.culto); return l.length ? l : cultos().map(c => c.id).filter(id => !semCulto().includes(d+'_'+id)); };
 const conexaoNome = id => (conexoes().find(c=>c.id===id)||{}).nome || '';
 const conexoesDe = x => !x ? [] : (x.conexoes && x.conexoes.length ? x.conexoes : (x.conexao ? [x.conexao] : []));
 const conexoesTxt = x => conexoesDe(x).map(conexaoNome).filter(Boolean).join(' e ');
@@ -778,7 +780,8 @@ document.addEventListener('click', async e => { const b = e.target.closest('butt
 // Convocação da Direção do culto (manhã e noite do domingo), com as tarefas e vagas da config e os nomes já escalados.
 function textoConvocacao(data, area){
   area = area || 'direcao'; const a = areaInfo(area), dia = dataBR(data).slice(0,5);
-  const blocos = cultos().map(cu => { const x = escalaDe(todasEscalas(), data, cu.id, area);
+  const doDia = cultosDoDia(data);
+  const blocos = cultos().filter(cu => doDia.includes(cu.id)).map(cu => { const x = escalaDe(todasEscalas(), data, cu.id, area);
     const fns = fnsArea(a, x, cu.id); if (!fns.length) return '';
     const tarefas = fns.map(f => { const ps = ((x && (x.funcoes||[]).find(g => g.nome === f.nome)) || {}).pessoas || [];
       const n = Math.max(f.vagas || 1, ps.length); return f.nome+':\n'+Array.from({length:n}, (_, k) => (k+1)+'. '+(ps[k] || '')).join('\n'); });
@@ -1298,7 +1301,8 @@ const normF = t => semAcento(t).replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[
 // Modelo do dia: manhã e noite no mesmo texto, cada culto com as suas funções.
 function textoModelo(){
   const f = $('#dlgBody form'); const c = {data:f.data.value, area:f.area.value}; const a = areaInfo(c.area);
-  const blocos = cultos().map(cu => { const x = todasEscalas().find(e => e.id === docId(c.data, cu.id, c.area));
+  const doDia = cultosDoDia(c.data);
+  const blocos = cultos().filter(cu => doDia.includes(cu.id)).map(cu => { const x = todasEscalas().find(e => e.id === docId(c.data, cu.id, c.area));
     return [(/noite/i.test(cu.nome) ? '🌙' : '☀️')+' CULTO DA '+cu.nome.toUpperCase()+(cu.hora ? ' ('+cu.hora+')' : ''),
       ...(a.porConexao && conexoesTxt(x) ? ['Conexão: '+conexoesTxt(x)] : []), ...a.funcoes.filter(fn => noCulto(fn, cu.id)).map(fn => fn.nome+': '), 'Observação: '].join('\n'); });
   return [a.nome.toUpperCase()+' · '+fmtDia(c.data), 'Escreva os nomes depois dos dois-pontos. Mais de um nome: separe por vírgula.', '', blocos.join('\n\n')].join('\n');
@@ -1351,46 +1355,66 @@ const blocoColarZap = () => '<div class="colar-zap"><p class="hint" style="margi
   + '<div id="zapPrev"></div></div></div>';
 const ZAP = {res:null};
 const limparInvisiveis = s => String(s || '').replace(/[​-‏‪-‮⁠-⁯﻿­]/g, '').replace(/ /g, ' ');
+// Apelidos comuns das funções nas mensagens (Super Kids e Direção). Chave e valor já normalizados.
+const ZAP_APELIDOS = {'louvor inicial':'louvor 1', 'ofertorio':'oferta', 'oracao de abertura':'oracao abertura', 'oracao':'oracao abertura',
+  'ministracao de salvacao':'ministracao salvacao', 'ministracao':'ministracao salvacao', 'brincadeira':'brincadeiras', 'bercario':'bercario',
+  'louvor com danca louvor calmo de ministracao':'1 louvor com danca 1 louvor calmo', 'louvor com danca':'1 louvor com danca 1 louvor calmo',
+  'organizacao e limpeza do espaco com a ajuda das criancas':'ajudando a limpar o espaco', 'organizacao e limpeza do espaco':'ajudando a limpar o espaco',
+  'limpeza do espaco':'ajudando a limpar o espaco', 'cafe':'cafe agua do ministro da palavra', 'envelopes':'envelopes e lembrancinhas', 'limpeza':'equipe de limpeza pos culto',
+  'missao de deus':'missao de deus', 'atividade':'atividade', 'dinamica':'dinamica do versiculo'};
 function lerZap(txt, a, cultoAberto){
   const idDe = re => (cultos().find(c => re.test(semAcento(c.nome)) || re.test(c.id)) || {}).id;
   const MAN = idDe(/manha/) || 'manha', NOI = idDe(/noite/) || 'noite';
   const fns = a.funcoes.map((f, i) => ({i, f, n:normF(f.nome)}));
-  const achar = rot => { const r = normF(rot); if (r.length < 2) return null; return fns.find(f => f.n === r) || fns.find(f => f.n.startsWith(r + ' ') || r.startsWith(f.n + ' ')) || fns.find(f => r.length >= 5 && (f.n.startsWith(r) || r.startsWith(f.n))) || null; };
+  const achar = rot => { let r = normF(String(rot).replace(/^[^\p{L}\d]+/u, '')).replace(/\b\d+ pessoas?\b/g, '').replace(/\s+/g, ' ').trim(); if (r.length < 2) return null;
+    r = ZAP_APELIDOS[r] || r;
+    return fns.find(f => f.n === r) || fns.find(f => f.n.startsWith(r + ' ') || r.startsWith(f.n + ' ')) || fns.find(f => r.length >= 5 && (f.n.startsWith(r) || r.startsWith(f.n))) || null; };
+  const limpaNome = t => t.replace(/\([^)]*\)/g, ' ').replace(/^[^\p{L}]+|[^\p{L}.']+$/gu, '').replace(/\s+/g, ' ').trim();
+  const nomes = t => t.split(/\s*(?:,|;|\/|\se\s)\s*/).map(limpaNome).filter(n => n && !/^\d+$/.test(n));
+  const ehSecao = sa => /\b(manha|matutino|matutina)\b/.test(sa) ? MAN : /\b(noite|noturno|noturna)\b/.test(sa) ? NOI : null;
   const out = {}, avisos = []; let cu = cultoAberto, atual = null, emObs = false;
   const sec = id => (out[id] ||= {funcoes:{}, obs:[]});
+  const add = (f, ps) => { sec(cu).funcoes[f.i] = [...(sec(cu).funcoes[f.i] || []), ...ps]; };
   String(txt || '').split(/\r?\n/).forEach(l0 => {
     const l = limparInvisiveis(l0).replace(/\s+/g, ' ').trim(); if (!l) { emObs = false; return; } // linha em branco encerra a observação
     const sa = semAcento(l);
     // Observação (com ou sem texto na mesma linha)
     if (/^observa[cç][aã]o\b/i.test(sa) && l.includes(':')) { const t = l.slice(l.indexOf(':') + 1).trim(); if (t) sec(cu).obs.push(t); atual = null; emObs = true; return; }
-    // Função e nomes na mesma linha ("Estacionamento: Ana, Bia")
-    { const k = l.indexOf(':'); if (k > 0 && k < l.length - 1) { const f = achar(l.slice(0, k)); if (f && noCulto(f.f, cu)) { emObs = false; atual = f;
-      const ps = l.slice(k + 1).split(/\s*(?:,|;|\/|\se\s)\s*/).map(t => t.replace(/\([^)]*\)/g, '').replace(/^[^\p{L}]+|[^\p{L}.']+$/gu, '').trim()).filter(Boolean);
-      sec(cu).funcoes[f.i] = [...(sec(cu).funcoes[f.i] || []), ...ps]; return; } } }
-    // Função: termina com ":"
-    if (/:$/.test(l)) { emObs = false; const rot = l.slice(0, -1).trim(), f = achar(rot);
-      if (!f) { atual = null; avisos.push('Função “'+rot+'” não existe em '+a.nome+(cultoInfo(cu).nome ? ' ('+cultoInfo(cu).nome.toLowerCase()+')' : '')+': não será salva.'); return; }
-      if (!noCulto(f.f, cu)) { atual = null; avisos.push('“'+f.f.nome+'” não existe no culto da '+cultoInfo(cu).nome.toLowerCase()+': não será salva.'); return; }
-      atual = f; sec(cu).funcoes[f.i] = sec(cu).funcoes[f.i] || []; return; }
-    // Pessoa numerada
+    // Função e nomes na mesma linha: "Estacionamento: Ana, Bia" ou "🙌 Oração de abertura (1 pessoa) – Marcelo"
+    { const mm = l.match(/^(.+?)\s*(?::|\s[–—-]\s?|[–—]$)\s*(.*)$/); if (mm) { const f = achar(mm[1]);
+      if (f) { emObs = false; if (!noCulto(f.f, cu)) { atual = null; avisos.push('“'+f.f.nome+'” não existe no culto da '+cultoInfo(cu).nome.toLowerCase()+': não será salva.'); return; }
+        atual = f; sec(cu).funcoes[f.i] = sec(cu).funcoes[f.i] || []; add(f, nomes(mm[2] || '')); return; } } }
+    // Seção do culto ("☀️ CULTO DA MANHÃ", "🌙 PERÍODO NOTURNO")
+    { const s2 = ehSecao(sa) || (l.includes('☀') ? MAN : l.includes('🌙') ? NOI : null); if (s2 && !/^\d/.test(l)) { cu = s2; atual = null; emObs = false; return; } }
+    // Função sozinha na linha ("Recepção", "BERÇÁRIO", "Lanchinho:")
+    { const f = achar(l.replace(/:$/, '')); if (f) { emObs = false; if (!noCulto(f.f, cu)) { atual = null; avisos.push('“'+f.f.nome+'” não existe no culto da '+cultoInfo(cu).nome.toLowerCase()+': não será salva.'); return; }
+        atual = f; sec(cu).funcoes[f.i] = sec(cu).funcoes[f.i] || []; return; } }
+    if (/:$/.test(l) || (/^[^\p{L}\d]/u.test(l) && /\p{L}{3}/u.test(l) && !emObs)) { atual = null; emObs = false;
+      const rot = l.replace(/:$/, '').replace(/^[^\p{L}\d]+/u, '').replace(/\(\d+ pessoas?\)/i, '').replace(/[–—-]\s*$/, '').trim();
+      if (/^\d|domingo|segunda|terca|quarta|quinta|sexta|sabado|conexao|responsavel|atencao|voluntari/.test(semAcento(rot)) || /!/.test(rot)) return;
+      avisos.push('Função “'+rot+'” não existe em '+a.nome+': não será salva.'); return; }
+    // Pessoa numerada ("1. Ana", "2-", "1- Leila apoio")
     const m = l.match(/^\d{1,2}\s*[.)\-–]?\s*(.*)$/);
     if (m && atual) { let nome = m[1].replace(/^[.\s]+/, '').trim(), nota = '';
       const pa = nome.match(/\(([^)]*)\)/); if (pa) { nota = pa[1].trim(); nome = nome.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim(); }
-      nome = nome.replace(/^[^\p{L}]+|[^\p{L}.']+$/gu, '').trim();
+      nome = limpaNome(nome);
       if (nome) { sec(cu).funcoes[atual.i].push(nome); if (nota) sec(cu).obs.push(nome+': '+nota); }
       return; }
-    // Seção do culto
-    if (/\bmanha\b/.test(sa) || l.includes('☀')) { cu = MAN; atual = null; emObs = false; return; }
-    if (/\bnoite\b/.test(sa) || l.includes('🌙')) { cu = NOI; atual = null; emObs = false; return; }
+    if (emObs && /^(contamos|que possamos|deus abencoe|obrigad)/.test(sa)) { emObs = false; return; }   // fecho da convocação não é observação
     if (emObs) { sec(cu).obs.push(l); return; }
+    // Nome sozinho logo abaixo da função ("Marcelo", "Lari Araújo")
+    if (atual && /^[\p{L}][\p{L}.' ]{0,40}$/u.test(l.replace(/[^\p{L}.' ]/gu, '').trim()) && l.split(' ').length <= 5 && !/[!?]/.test(l)) {
+      const nome = limpaNome(l); if (nome) sec(cu).funcoes[atual.i].push(nome); return; }
     // o resto (título, avisos, "Contamos com a pontualidade…") é ignorado
   });
+  // Cultos cancelados no dia não entram
   return {cultos: out, avisos};
 }
 function zapPrevia(){
   const f = $('#dlgBody form'), a = areaInfo(f.area.value), data = f.data.value, txt = $('#zapTxt').value;
   if (!txt.trim()) { toast('Cole a mensagem do WhatsApp.'); return; }
-  const r = lerZap(txt, a, f.culto.value), ids = cultos().map(c => c.id).filter(id => r.cultos[id]);
+  const r = lerZap(txt, a, f.culto.value), doDia = cultosDoDia(data), ids = cultos().map(c => c.id).filter(id => r.cultos[id] && doDia.includes(id));
+  cultos().map(c => c.id).filter(id => r.cultos[id] && !doDia.includes(id)).forEach(id => r.avisos.push('Não há culto da '+cultoInfo(id).nome.toLowerCase()+' neste dia: essa parte não será salva.'));
   // Permissões: cada culto só entra se a pessoa pode editar aquela escala (líder/auxiliar: só a da conexão dele).
   const bloq = []; ids.forEach(id => { const x = todasEscalas().find(e => e.id === docId(data, id, a.id)); if (!podeArea(a, x, data) || (a.porConexao && !x && !isAdm())) bloq.push(id); });
   ZAP.res = {area:a.id, data, cultos: Object.fromEntries(ids.filter(id => !bloq.includes(id)).map(id => [id, r.cultos[id]]))};
