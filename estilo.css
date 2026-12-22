@@ -714,3 +714,5 @@ tr.busca-achado th,tr.busca-achado td{background:var(--gold-soft)}
 .slogan .sl-dest{display:inline-block;background:#E8C93E;color:#0b0b0b;padding:2px 12px 0;border-radius:10px;margin-top:4px}
 .slogan p{margin:18px 0 0;font-size:17px;line-height:1.5;color:var(--muted)}
 .ck-pend .ck-equip-t{border-color:rgba(255,198,26,.55)}
+
+.prefs{display:grid;gap:8px}.pref-op{display:flex;gap:10px;align-items:flex-start;background:var(--card2,#171717);border:1px solid var(--line,#2a2a2a);border-radius:12px;padding:10px 12px;cursor:pointer}.pref-op input{width:22px;height:22px;margin-top:2px;accent-color:#3DAA35;flex:none}.pref-op small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
