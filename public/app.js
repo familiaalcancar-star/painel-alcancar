@@ -83,7 +83,7 @@ function cultoInfo(id, data, lista){ const b = cultoBase(id), x = cultoExtra(id,
 const areaInfo = id => areas().find(a=>a.id===id) || {id, nome:id, porConexao:false, funcoes:[{nome:'Equipe',vagas:0}]};
 // Funções. Mídia, Louvor, Coro e Membro (papel "leitura") só consultam; Mídia tem também o extra Mídia (Checklist).
 // Voluntário: só consulta (como Membro) e vê quem serve; fica na lista de pessoas para escolher ao montar a escala.
-const PAPEIS = {admin:'Administrador', lider:'Líder', auxiliar:'Auxiliar', organizacao:'Organização', midia:'Mídia', louvor:'Louvor', coro:'Coro', voluntario:'Voluntário', leitura:'Membro'};
+const PAPEIS = {admin:'Administrador', lider:'Líder', auxiliar:'Auxiliar', organizacao:'Organização', midia:'Mídia', louvor:'Ministério de Louvor', coro:'Coro', voluntario:'Voluntário', leitura:'Membro'};
 const PAPEIS_CADASTRO = ['lider','auxiliar','organizacao','midia','louvor','coro','voluntario','leitura'];
 const STATUS = {pendente:'Pendente', aprovado:'Aprovado', removido:'Removido'};
 const statusDe = id => S.pessoas[id] ? (S.pessoas[id].status || 'aprovado') : 'pendente';
