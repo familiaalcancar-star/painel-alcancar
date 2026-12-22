@@ -250,7 +250,7 @@ function renderWho(){
   const n = podeChat() ? naoLidas() : 0;
   w.innerHTML = S.uid ? (podeChat() ? '<button class="chat-btn" data-chat>💬 Bate-papo'+(n ? '<span class="badge">'+(n > 99 ? '99+' : n)+'</span>' : '')+'</button>' : '')
       + '<span class="eu"><span>'+esc(nome(S.uid) === 'Alguém' ? S.email : nome(S.uid))+'</span><span class="eu-acoes">'+(PUSH.estado !== 'fora' ? '<button class="sino'+(PUSH.estado === 'ativo' ? ' on' : '')+'" data-sino aria-label="Notificações">'+(PUSH.estado === 'ativo' ? '🔔' : '🔕')+'</button>' : '')+'<button class="perfil-btn" data-perfil aria-label="Meu perfil">👤 Perfil'+(perfilFaltando().length ? '<span class="dot" aria-hidden="true"></span>' : '')+'</button><button class="sair" data-sair>Sair</button></span></span>'
-    : '<button class="entrar" data-entrar>Entrar</button>';
+    : (PUSH.estado !== 'fora' ? '<button class="sino'+(PUSH.estado === 'ativo' ? ' on' : '')+'" data-sino aria-label="Notificações">'+(PUSH.estado === 'ativo' ? '🔔' : '🔕')+'</button>' : '') + '<button class="entrar" data-entrar>Entrar</button>';
 }
 const urlVolta = () => location.origin + location.pathname;
 const IC_G = '<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.7 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.2 0-11.5-4.2-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
@@ -900,7 +900,7 @@ async function pushEstado(){
     if (!pushSuporta()) { PUSH.estado = ehIOS() && !instalado() ? 'ios' : 'sem'; return; }
     if (Notification.permission === 'denied') { PUSH.estado = 'bloqueado'; return; }
     const reg = await swReg(); const sub = reg && await reg.pushManager.getSubscription();
-    if (sub && Notification.permission === 'granted') { PUSH.estado = 'ativo'; await salvarSub(sub); } else PUSH.estado = 'inativo';
+    if (sub && Notification.permission === 'granted') { PUSH.estado = 'ativo'; await salvarSub(sub); pushPrefsCarregar(); } else PUSH.estado = 'inativo';
   } catch(e){ console.warn(e); if (PUSH.estado === 'fora') PUSH.estado = 'inativo'; }
 }
 async function ativarPush(){
@@ -910,8 +910,9 @@ async function ativarPush(){
     const reg = await swReg(); await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) { const {chave} = await (await fetch(PUSH.fn)).json(); sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:b64u8(chave)}); }
-    PUSH.salvo = null; await salvarSub(sub); PUSH.estado = 'ativo'; renderWho(); render();
+    PUSH.salvo = null; await salvarSub(sub); PUSH.estado = 'ativo'; await pushPrefsCarregar(); renderWho(); render();
     toast('Pronto! Este celular vai receber as notificações.');
+    abrir('<form><h2>🔔 Notificações ativas</h2><p class="meta">Escolha o que este celular vai receber. Dá para mudar depois tocando no sino 🔔 lá em cima.</p>'+blocoPrefs()+'<div class="end"><button type="button" class="btn" data-cancel>Pronto</button></div></form>', async () => true);
   } catch(e){ console.warn(e); toast('Não consegui ativar agora. Tente de novo em instantes.'); }
 }
 // Ao sair da conta, este aparelho deixa de receber os avisos da pessoa, mas continua com os gerais (cultos e eventos).
@@ -921,12 +922,31 @@ async function pushSair(){
   PUSH.salvo = null; PUSH.estado = 'fora';
   setTimeout(() => pushEstado().then(() => { renderWho(); render(); }), 1200);
 }
+// O que este aparelho quer receber (servir só aparece para quem tem cadastro aprovado).
+function blocoPrefs(){
+  const p = PUSH.prefs || {servir:true, cultos:true, eventos:true};
+  const op = (k, ic, t, d) => '<label class="pref-op"><input type="checkbox" data-pref="'+k+'"'+(p[k] !== false ? ' checked' : '')+'><span><b>'+ic+' '+t+'</b><small>'+d+'</small></span></label>';
+  return '<div class="prefs"><p class="meta" style="margin:10px 0 6px"><b>O que você quer receber?</b></p>'
+    + (PUSH.pub ? '' : op('servir', '📅', 'Quando eu for servir', '5 dias, 2 dias e 1 dia antes (ao meio-dia) e 2 horas antes do culto'))
+    + op('cultos', '⛪', 'Cultos', '24 horas antes de cada culto')
+    + op('eventos', '📣', 'Eventos e conferências', '24 horas antes (ex.: CNI, Cantata, confraternizações)')
+    + '</div>';
+}
+async function pushPrefsCarregar(){
+  try { const reg = pushSuporta() && await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription();
+    if (!sub) return; const r = await sb.rpc('push_prefs_ler', {p_endpoint: sub.endpoint}); if (r && r.data) PUSH.prefs = r.data; } catch(e){}
+}
+document.addEventListener('change', async e => { const c = e.target.closest('[data-pref]'); if (!c) return;
+  PUSH.prefs = {...(PUSH.prefs || {servir:true, cultos:true, eventos:true}), [c.dataset.pref]: c.checked};
+  try { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription();
+    if (!sub) return; const r = await sb.rpc('push_prefs', {p_endpoint: sub.endpoint, p_prefs: PUSH.prefs}); if (r && r.error) throw r.error; toast('Preferência salva.'); }
+  catch(err){ console.warn(err); toast('Não consegui salvar agora.'); } });
 function cardPush(sempre){
   const e = PUSH.estado;
-  if (sempre && e === 'ativo') return '<div class="notice">🔔 Notificações <b>ativas</b> neste celular.</div>';
+  if (sempre && e === 'ativo') return '<div class="notice">🔔 Notificações <b>ativas</b> neste celular.</div>' + blocoPrefs();
   if (!['inativo','ios','bloqueado','sem'].includes(e)) return '';
   if (!sempre) { try { if (Number(localStorage.getItem('pushDepois:'+(S.uid||'pub')) || 0) > Date.now()) return ''; } catch(x){} }
-  const quais = PUSH.pub ? 'cultos e eventos (24 horas antes)' : 'quando você for servir (2 dias e 1 dia antes), cultos e eventos (24 horas antes), mensagem no bate-papo e mudança na escala'+(isAdm() ? ', além de cadastro novo' : '');
+  const quais = PUSH.pub ? 'cultos e eventos (24 horas antes)' : 'quando você for servir (5, 2 e 1 dia antes e 2 horas antes), cultos e eventos (24 horas antes), mensagem no bate-papo e mudança na escala'+(isAdm() ? ', além de cadastro novo' : '');
   const txt = e === 'ios' ? 'Para receber aviso de '+quais+' no iPhone: toque em <b>Compartilhar</b> (quadrado com seta ⬆️) → <b>Adicionar à Tela de Início</b>. Depois abra o painel pelo ícone novo e toque em <b>Ativar notificações</b>.'
     : e === 'sem' ? 'Este navegador não recebe notificações. No Android, abra o painel pelo <b>Chrome</b>; no iPhone, pelo <b>Safari</b> (e depois Adicionar à Tela de Início). Se abriu por um link do WhatsApp ou Instagram, toque em ⋮ → <b>Abrir no navegador</b>.'
     : e === 'bloqueado' ? 'As notificações estão bloqueadas neste aparelho. Toque no cadeado ao lado do endereço do site → <b>Notificações</b> → <b>Permitir</b> e recarregue a página.'
@@ -936,7 +956,7 @@ function cardPush(sempre){
 }
 document.addEventListener('click', e => {
   if (e.target.closest('[data-push-ativar]')) { const d = $('#dlg'); if (d.open) d.close(); ativarPush(); }
-  if (e.target.closest('[data-sino]')) abrir('<form><h2>🔔 Notificações</h2>'+(cardPush(true) || '<p>Entre com uma conta aprovada para receber notificações.</p>')
+  if (e.target.closest('[data-sino]')) abrir('<form><h2>🔔 Notificações</h2>'+(cardPush(true) || '<p>Este aparelho não recebe notificações.</p>')
     + (PUSH.estado === 'ativo' ? '<button type="button" class="btn big" data-push-teste>Enviar notificação de teste</button>' : '')
     + '<div class="end"><button type="button" class="btn ghost" data-cancel>Fechar</button></div></form>', async () => true);
   if (e.target.closest('[data-push-teste]')) navigator.serviceWorker.ready.then(r => r.showNotification('Família Alcançar', {body:'Teste: as notificações estão funcionando neste celular.', icon:'icone-192.png', badge:'icone-192.png'})).catch(x => toast('Não consegui mostrar o teste.'));

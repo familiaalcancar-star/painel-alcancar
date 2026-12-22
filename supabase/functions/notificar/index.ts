@@ -31,8 +31,11 @@ Deno.serve(async (req) => {
       .eq("id", id).is("enviada_em", null).select().maybeSingle();
     if (!n) return json({ ok: true, ja: true });
     // todos = aviso geral (evento, culto): vai para todos os aparelhos, com ou sem login.
-    const q = db.from("push_inscricoes").select("endpoint, p256dh, auth");
-    const { data: subs } = n.todos ? await q.limit(5000) : await q.in("usuario", n.para);
+    const q = db.from("push_inscricoes").select("endpoint, p256dh, auth, prefs");
+    const { data: todos } = n.todos ? await q.limit(5000) : await q.in("usuario", n.para);
+    // Cada aparelho escolhe o que recebe: servir (lembretes de escala), cultos, eventos. Os outros avisos sempre vão.
+    const chave = ({ lembrete: "servir", culto: "cultos", evento: "eventos" } as Record<string, string>)[n.tipo];
+    const subs = (todos || []).filter((s) => !chave || !s.prefs || s.prefs[chave] !== false);
     webpush.setVapidDetails("mailto:familiaalcancar@gmail.com", k.publica, k.privada);
     const corpo = JSON.stringify({ titulo: n.titulo, corpo: n.corpo, url: n.url, tag: n.tipo + (n.tipo === "chat" ? "" : "-" + n.id) });
     let ok = 0, falhas = 0;
