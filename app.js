@@ -1376,21 +1376,26 @@ const blocoColarZap = () => '<div class="colar-zap"><p class="hint" style="margi
 const ZAP = {res:null};
 const limparInvisiveis = s => String(s || '').replace(/[​-‏‪-‮⁠-⁯﻿­]/g, '').replace(/ /g, ' ');
 // Apelidos comuns das funções nas mensagens (Super Kids e Direção). Chave e valor já normalizados.
-const ZAP_APELIDOS = {'louvor inicial':'louvor 1', 'ofertorio':'oferta', 'oracao de abertura':'oracao abertura', 'oracao':'oracao abertura',
-  'ministracao de salvacao':'ministracao salvacao', 'ministracao':'ministracao salvacao', 'brincadeira':'brincadeiras', 'bercario':'bercario',
-  'louvor com danca louvor calmo de ministracao':'1 louvor com danca 1 louvor calmo', 'louvor com danca':'1 louvor com danca 1 louvor calmo',
-  'organizacao e limpeza do espaco com a ajuda das criancas':'ajudando a limpar o espaco', 'organizacao e limpeza do espaco':'ajudando a limpar o espaco',
-  'limpeza do espaco':'ajudando a limpar o espaco', 'cafe':'cafe agua do ministro da palavra', 'envelopes':'envelopes e lembrancinhas', 'limpeza':'equipe de limpeza pos culto',
-  'missao de deus':'missao de deus', 'atividade':'atividade', 'dinamica':'dinamica do versiculo'};
+const ZAP_APELIDOS = {'ofertorio':'oferta', 'oracao':'oracao de abertura', 'oracao abertura':'oracao de abertura', 'louvor 1':'louvor inicial',
+  'ministracao':'ministracao de salvacao', 'ministracao salvacao':'ministracao de salvacao', 'brincadeira':'brincadeiras atividade', 'brincadeiras':'brincadeiras atividade', 'atividade':'brincadeiras atividade',
+  'louvor com danca louvor calmo de ministracao':'louvores com movimentos', 'louvor com danca':'louvores com movimentos', 'louvores':'louvores com movimentos',
+  'organizacao e limpeza do espaco':'organizacao e limpeza do espaco com a ajuda das criancas', 'limpeza do espaco':'organizacao e limpeza do espaco com a ajuda das criancas',
+  'check in':'check in check out', 'checkin':'check in check out', 'seguranca':'seguranca kids', 'contagem':'contagem de pessoas', 'contagem das pessoas':'contagem de pessoas',
+  'cafe':'cafe agua do ministro da palavra', 'cafe agua do ministro':'cafe agua do ministro da palavra', 'envelopes':'envelopes e lembrancinhas',
+  'limpeza':'equipe de limpeza pos culto', 'limpeza da igreja pos culto a noite':'equipe de limpeza pos culto', 'limpeza da igreja pos culto':'equipe de limpeza pos culto',
+  'dinamica':'dinamica do versiculo'};
 function lerZap(txt, a, cultoAberto){
   const idDe = re => (cultos().find(c => re.test(semAcento(c.nome)) || re.test(c.id)) || {}).id;
   const MAN = idDe(/manha/) || 'manha', NOI = idDe(/noite/) || 'noite';
   const fns = a.funcoes.map((f, i) => ({i, f, n:normF(f.nome)}));
   const achar = rot => { let r = normF(String(rot).replace(/^[^\p{L}\d]+/u, '')).replace(/\b\d+ pessoas?\b/g, '').replace(/\s+/g, ' ').trim(); if (r.length < 2) return null;
     r = ZAP_APELIDOS[r] || r;
-    return fns.find(f => f.n === r) || fns.find(f => f.n.startsWith(r + ' ') || r.startsWith(f.n + ' ')) || fns.find(f => r.length >= 5 && (f.n.startsWith(r) || r.startsWith(f.n))) || null; };
+    const p1 = r.split(' ')[0], mesmo1 = fns.filter(f => p1.length >= 5 && f.n.split(' ')[0] === p1);
+    return fns.find(f => f.n === r) || fns.find(f => f.n.startsWith(r + ' ') || r.startsWith(f.n + ' ')) || fns.find(f => r.length >= 5 && (f.n.startsWith(r) || r.startsWith(f.n))) || (mesmo1.length === 1 ? mesmo1[0] : null); };
+  // Função que só existe num culto (ex.: limpeza pós-culto à noite) muda para esse culto
+  const cultoDa = f => { const c = f.f.cultos; if (Array.isArray(c) && c.length === 1 && c[0] !== cu) cu = c[0]; };
   const limpaNome = t => t.replace(/\([^)]*\)/g, ' ').replace(/^[^\p{L}]+|[^\p{L}.']+$/gu, '').replace(/\s+/g, ' ').trim();
-  const nomes = t => t.split(/\s*(?:,|;|\/|\se\s)\s*/).map(limpaNome).filter(n => n && !/^\d+$/.test(n));
+  const nomes = t => t.replace(/\b\d+\s*pessoas?\b/gi, ' ').replace(/:\s*$/, '').split(/\s*(?:,|;|\/|\se\s)\s*/).map(limpaNome).filter(n => n && !/^\d+$/.test(n));
   const ehSecao = sa => /\b(manha|matutino|matutina)\b/.test(sa) ? MAN : /\b(noite|noturno|noturna)\b/.test(sa) ? NOI : null;
   const out = {}, avisos = []; let cu = cultoAberto, atual = null, emObs = false;
   const sec = id => (out[id] ||= {funcoes:{}, obs:[]});
@@ -1402,13 +1407,17 @@ function lerZap(txt, a, cultoAberto){
     if (/^observa[cç][aã]o\b/i.test(sa) && l.includes(':')) { const t = l.slice(l.indexOf(':') + 1).trim(); if (t) sec(cu).obs.push(t); atual = null; emObs = true; return; }
     // Função e nomes na mesma linha: "Estacionamento: Ana, Bia" ou "🙌 Oração de abertura (1 pessoa) – Marcelo"
     { const mm = l.match(/^(.+?)\s*(?::|\s[–—-]\s?|[–—]$)\s*(.*)$/); if (mm) { const f = achar(mm[1]);
-      if (f) { emObs = false; if (!noCulto(f.f, cu)) { atual = null; avisos.push('“'+f.f.nome+'” não existe no culto da '+cultoInfo(cu).nome.toLowerCase()+': não será salva.'); return; }
+      if (f) { emObs = false; cultoDa(f); if (!noCulto(f.f, cu)) { atual = null; avisos.push('“'+f.f.nome+'” não existe no culto da '+cultoInfo(cu).nome.toLowerCase()+': não será salva.'); return; }
         atual = f; sec(cu).funcoes[f.i] = sec(cu).funcoes[f.i] || []; add(f, nomes(mm[2] || '')); return; } } }
-    // Seção do culto ("☀️ CULTO DA MANHÃ", "🌙 PERÍODO NOTURNO")
-    { const s2 = ehSecao(sa) || (l.includes('☀') ? MAN : l.includes('🌙') ? NOI : null); if (s2 && !/^\d/.test(l)) { cu = s2; atual = null; emObs = false; return; } }
     // Função sozinha na linha ("Recepção", "BERÇÁRIO", "Lanchinho:")
-    { const f = achar(l.replace(/:$/, '')); if (f) { emObs = false; if (!noCulto(f.f, cu)) { atual = null; avisos.push('“'+f.f.nome+'” não existe no culto da '+cultoInfo(cu).nome.toLowerCase()+': não será salva.'); return; }
+    { const f = achar(l.replace(/:$/, '').replace(/[–—-]\s*\d+\s*pessoas?\s*$/i, '')); if (f) { emObs = false; cultoDa(f); if (!noCulto(f.f, cu)) { atual = null; avisos.push('“'+f.f.nome+'” não existe no culto da '+cultoInfo(cu).nome.toLowerCase()+': não será salva.'); return; }
         atual = f; sec(cu).funcoes[f.i] = sec(cu).funcoes[f.i] || []; return; } }
+    // Seção do culto ("☀️ CULTO DA MANHÃ", "🌙 PERÍODO NOTURNO")
+    { const s2 = ehSecao(sa) || (l.includes('☀') ? MAN : l.includes('🌙') ? NOI : null); if (s2 && !/^\d/.test(l)) { cu = s2; emObs = false;
+        // "*Manhã* - 1. Ana": dentro de uma função, a seção troca o culto e mantém a função
+        if (atual) { sec(cu).funcoes[atual.i] = sec(cu).funcoes[atual.i] || []; const resto = l.replace(/^.*?(manh[aã]|noite|matutin[oa]|noturn[oa])[^\p{L}\d]*/iu, '').replace(/^\d{1,2}\s*[.)\-–]?\s*/, '');
+          if (resto) add(atual, nomes(resto)); }
+        return; } }
     if (/:$/.test(l) || (/^[^\p{L}\d]/u.test(l) && /\p{L}{3}/u.test(l) && !emObs)) { atual = null; emObs = false;
       const rot = l.replace(/:$/, '').replace(/^[^\p{L}\d]+/u, '').replace(/\(\d+ pessoas?\)/i, '').replace(/[–—-]\s*$/, '').trim();
       if (/^\d|domingo|segunda|terca|quarta|quinta|sexta|sabado|conexao|responsavel|atencao|voluntari/.test(semAcento(rot)) || /!/.test(rot)) return;
