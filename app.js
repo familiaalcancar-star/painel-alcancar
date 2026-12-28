@@ -64,7 +64,9 @@ const semLouvor = rows => rows.filter(r => !ehLouvor(r.area));
 const diasCulto = () => (S.cfg && S.cfg.diasCulto) || [0];
 const semCulto = () => (S.cfg && Array.isArray(S.cfg.semCulto) && S.cfg.semCulto) || [];
 // Cultos que existem num dia (sem os cancelados): ex.: 20/12 só a noite.
-const cultosDoDia = d => { const l = listaCultos(d, d, todasEscalas()).map(c => c.culto); return l.length ? l : cultos().map(c => c.id).filter(id => !semCulto().includes(d+'_'+id)); };
+// Culto "extra" (ex.: Tarde 14h) não entra nos domingos: só nos dias em que a escala tiver esse horário.
+const cultosFixos = () => cultos().filter(c => !c.extra);
+const cultosDoDia = d => { const l = listaCultos(d, d, todasEscalas()).map(c => c.culto); return l.length ? l : cultosFixos().map(c => c.id).filter(id => !semCulto().includes(d+'_'+id)); };
 const conexaoNome = id => (conexoes().find(c=>c.id===id)||{}).nome || '';
 const conexoesDe = x => !x ? [] : (x.conexoes && x.conexoes.length ? x.conexoes : (x.conexao ? [x.conexao] : []));
 const conexoesTxt = x => conexoesDe(x).map(conexaoNome).filter(Boolean).join(' e ');
@@ -407,7 +409,7 @@ function horaPassou(dataIso, hora){
 function listaCultos(ini, fim, escalas){
   const set = new Map();
   for (let d = ini; d <= fim; d = somaDias(d,1)) {
-    if (diasCulto().includes(new Date(d+'T12:00:00').getDay())) cultos().forEach(c => set.set(d+'_'+c.id, {data:d, culto:c.id}));
+    if (diasCulto().includes(new Date(d+'T12:00:00').getDay())) cultosFixos().forEach(c => set.set(d+'_'+c.id, {data:d, culto:c.id}));
   }
   escalas.forEach(x => { if (x.data>=ini && x.data<=fim) set.set(x.data+'_'+x.culto, {data:x.data, culto:x.culto}); });
   semCulto().forEach(k => set.delete(k));   // cultos cancelados (ex.: "2026-12-20_manha"), em Ajustes → config.semCulto
@@ -1081,7 +1083,7 @@ function blocoIgreja(){
   return '<h2 class="section-title">Onde estamos</h2><section class="card igreja"><h3>❤️ '+esc(i.nome||'Igreja')+'</h3>'
     + '<p class="meta" style="font-size:15px;margin:8px 0 0">📍 '+esc(i.endereco)+(i.complemento?'<br>'+esc(i.complemento):'')+'</p>'
     + '<a class="btn small insc" href="'+esc(mapa)+'" target="_blank" rel="noopener">Como chegar ›</a>'
-    + '<div class="meta" style="margin-top:16px">⛪ Nossos cultos, todos os domingos</div><div class="horarios">'+cultos().map(c => '<div><span>'+ic(c)+' '+esc(c.nome)+'</span><b>'+esc(c.hora||'—')+'</b></div>').join('')+'</div>'
+    + '<div class="meta" style="margin-top:16px">⛪ Nossos cultos, todos os domingos</div><div class="horarios">'+cultosFixos().map(c => '<div><span>'+ic(c)+' '+esc(c.nome)+'</span><b>'+esc(c.hora||'—')+'</b></div>').join('')+'</div>'
     + (i.convite?'<p>'+esc(i.convite)+'</p>':'') + (i.chamada?'<p class="vemeve">'+esc(i.chamada)+'</p>':'') + '</section>';
 }
 function blocoRedes(){
@@ -1387,6 +1389,7 @@ const ZAP_APELIDOS = {'ofertorio':'oferta', 'oracao':'oracao de abertura', 'orac
 function lerZap(txt, a, cultoAberto){
   const idDe = re => (cultos().find(c => re.test(semAcento(c.nome)) || re.test(c.id)) || {}).id;
   const MAN = idDe(/manha/) || 'manha', NOI = idDe(/noite/) || 'noite';
+  const TAR = idDe(/tarde/);
   const fns = a.funcoes.map((f, i) => ({i, f, n:normF(f.nome)}));
   const achar = rot => { let r = normF(String(rot).replace(/^[^\p{L}\d]+/u, '')).replace(/\b\d+ pessoas?\b/g, '').replace(/\s+/g, ' ').trim(); if (r.length < 2) return null;
     r = ZAP_APELIDOS[r] || r;
@@ -1396,7 +1399,7 @@ function lerZap(txt, a, cultoAberto){
   const cultoDa = f => { const c = f.f.cultos; if (Array.isArray(c) && c.length === 1 && c[0] !== cu) cu = c[0]; };
   const limpaNome = t => t.replace(/\([^)]*\)/g, ' ').replace(/^[^\p{L}]+|[^\p{L}.']+$/gu, '').replace(/\s+/g, ' ').trim();
   const nomes = t => t.replace(/\b\d+\s*pessoas?\b/gi, ' ').replace(/:\s*$/, '').split(/\s*(?:,|;|\/|\se\s)\s*/).map(limpaNome).filter(n => n && !/^\d+$/.test(n));
-  const ehSecao = sa => /\b(manha|matutino|matutina)\b/.test(sa) ? MAN : /\b(noite|noturno|noturna)\b/.test(sa) ? NOI : null;
+  const ehSecao = sa => /\b(manha|matutino|matutina)\b/.test(sa) ? MAN : /\b(noite|noturno|noturna)\b/.test(sa) ? NOI : (TAR && /\b(tarde|vespertino|vespertina)\b/.test(sa)) ? TAR : null;
   const out = {}, avisos = []; let cu = cultoAberto, atual = null, emObs = false;
   const sec = id => (out[id] ||= {funcoes:{}, obs:[]});
   const add = (f, ps) => { sec(cu).funcoes[f.i] = [...(sec(cu).funcoes[f.i] || []), ...ps]; };
@@ -1415,7 +1418,7 @@ function lerZap(txt, a, cultoAberto){
     // Seção do culto ("☀️ CULTO DA MANHÃ", "🌙 PERÍODO NOTURNO")
     { const s2 = ehSecao(sa) || (l.includes('☀') ? MAN : l.includes('🌙') ? NOI : null); if (s2 && !/^\d/.test(l)) { cu = s2; emObs = false;
         // "*Manhã* - 1. Ana": dentro de uma função, a seção troca o culto e mantém a função
-        if (atual) { sec(cu).funcoes[atual.i] = sec(cu).funcoes[atual.i] || []; const resto = l.replace(/^.*?(manh[aã]|noite|matutin[oa]|noturn[oa])[^\p{L}\d]*/iu, '').replace(/^\d{1,2}\s*[.)\-–]?\s*/, '');
+        if (atual) { sec(cu).funcoes[atual.i] = sec(cu).funcoes[atual.i] || []; const resto = l.replace(/^.*?(manh[aã]|noite|tarde|matutin[oa]|noturn[oa]|vespertin[oa])[^\p{L}\d]*/iu, '').replace(/^\d{1,2}\s*[.)\-–]?\s*/, '');
           if (resto) add(atual, nomes(resto)); }
         return; } }
     if (/:$/.test(l) || (/^[^\p{L}\d]/u.test(l) && /\p{L}{3}/u.test(l) && !emObs)) { atual = null; emObs = false;
@@ -1691,7 +1694,7 @@ async function gerarCheckinPDF(d, cs, btn, arq){
   } catch(e) { console.warn(e); toast('Não foi possível gerar o PDF agora.'); }
   finally { btn.textContent = txt; btn.disabled = false; }
 }
-function checkinDiaPDF(d, btn){ return gerarCheckinPDF(d, cultos().map(c => c.id), btn, 'checkin-'+d+'.pdf'); }
+function checkinDiaPDF(d, btn){ return gerarCheckinPDF(d, cultosDoDia(d), btn, 'checkin-'+d+'.pdf'); }
 function checkinPDF(d, c, btn){ return gerarCheckinPDF(d, [c], btn, 'checkin-'+d+'-'+c+'.pdf'); }
 async function checkinXLSX(d, c, btn){
   if (!temGestao()) { toast('Só administradores e a Gestão podem imprimir o check-in.'); return; }
@@ -1826,7 +1829,7 @@ function viewMidia(){
   mkAuto(); mkAbrir();
   let h = btnTemporizador() + '<div class="bar"><h2 style="font-size:22px">Checklist</h2><span style="flex:1"></span>'+(isAdm() ? '<button class="btn ghost small" data-mk-pdf>PDF</button><button class="btn ghost small" data-mk-xls>Excel</button><button class="btn ghost small" data-mk-editar>✏️ Editar itens</button>' : '')+'</div>'
     + '<div class="card"><label class="f" for="mkD" style="margin-top:0">Culto</label><input class="inp" type="date" id="mkD" value="'+esc(MK.data)+'">'
-    + '<div class="chips" style="margin-top:10px">'+cultos().map(c => cultoInfo(c.id, MK.data)).map(c => '<button class="chip" aria-pressed="'+(c.id===MK.culto)+'" data-mk-culto="'+esc(c.id)+'">'+esc(c.nome)+(c.hora?' · '+esc(c.hora):'')+'</button>').join('')+'</div>'
+    + '<div class="chips" style="margin-top:10px">'+cultos().filter(c => cultosDoDia(MK.data).includes(c.id) || c.id === MK.culto).map(c => cultoInfo(c.id, MK.data)).map(c => '<button class="chip" aria-pressed="'+(c.id===MK.culto)+'" data-mk-culto="'+esc(c.id)+'">'+esc(c.nome)+(c.hora?' · '+esc(c.hora):'')+'</button>').join('')+'</div>'
     + '<div class="meta" style="margin-top:8px">'+esc(fmtDia(MK.data))+(MK.data === hoje() ? ' · <b>hoje</b>' : '')+'</div></div>';
   if (!MK.ok) return h + '<div class="empty">Carregando…</div>';
   if (!MK.st) return h + '<div class="empty">Carregando…</div>';
@@ -2271,7 +2274,7 @@ function viewCheckin(){
   let h = '<div class="bar"><h2 style="font-size:22px">Check-in</h2></div>'
     + '<div class="card">'+(fixo ? '<div class="meta" style="margin:0">Você está escalado no check-in de</div><b class="ck-dia">'+esc(fmtDia(S.ckD))+'</b>'
       : '<label class="f" for="ckD" style="margin-top:0">Data do culto</label><input class="inp" type="date" id="ckD" value="'+esc(S.ckD)+'">')
-    + '<div class="chips" style="margin-top:10px">'+cultos().map(c => cultoInfo(c.id, S.ckD)).map(c => '<button class="chip" aria-pressed="'+(c.id===S.ckC)+'" data-ck-culto="'+esc(c.id)+'">'+esc(c.nome)+(c.hora?' · '+esc(c.hora):'')+'</button>').join('')+'</div></div>';
+    + '<div class="chips" style="margin-top:10px">'+cultos().filter(c => cultosDoDia(S.ckD).includes(c.id) || c.id === S.ckC).map(c => cultoInfo(c.id, S.ckD)).map(c => '<button class="chip" aria-pressed="'+(c.id===S.ckC)+'" data-ck-culto="'+esc(c.id)+'">'+esc(c.nome)+(c.hora?' · '+esc(c.hora):'')+'</button>').join('')+'</div></div>';
   h += cardListasPresenca(S.ckD);
   if (!S.ckOk) return h + '<div class="empty">Carregando…</div>';
   const b = blocosCheckin(S.ckD, S.ckC), M = S.ckMarks || {}, avs = ckAvulsos();
@@ -2802,7 +2805,7 @@ async function planejar(itens){
   const plano = new Map();
   itens.forEach(i => {
     if (!AREAS_IMPORT.includes(i.area)) return;
-    const cs = i.culto ? [i.culto] : cultos().map(c => c.id);
+    const cs = i.culto ? [i.culto] : cultosFixos().map(c => c.id);
     cs.forEach(cu => {
       const id = docId(i.data, cu, i.area), a = areaInfo(i.area);
       if (!plano.has(id)) { const x = atuais.find(e => e.id === id); plano.set(id, {id, x, d: x ? JSON.parse(JSON.stringify(semId(x))) : {data:i.data, culto:cu, area:i.area, conexoes:[], conexao:null, funcoes:a.funcoes.map(f => ({nome:f.nome, pessoas:[]})), obs:''}}); }
@@ -3187,7 +3190,7 @@ function viewAjustes(){
     + '<h2 class="section-title">Ajustes do painel</h2><div class="card"><form id="cfgForm">'
     + '<label class="f" for="cI">Nome da igreja</label><input class="inp" id="cI" name="igreja" value="'+esc(c.igreja||'')+'">'
     + '<label class="f" for="cC">Conexões</label><textarea class="inp" id="cC" name="conexoes">'+esc(conexoes().map(x=>x.nome).join('\n'))+'</textarea><div class="hint">Uma por linha. A ordem alfabética é automática.</div>'
-    + '<label class="f" for="cU">Cultos</label><textarea class="inp" id="cU" name="cultos">'+esc(cultos().map(x=>x.nome+(x.hora?' | '+x.hora:'')).join('\n'))+'</textarea><div class="hint">Um por linha, no formato Nome | horário. Ex.: Manhã | 10h</div>'
+    + '<label class="f" for="cU">Cultos</label><textarea class="inp" id="cU" name="cultos">'+esc(cultos().map(x=>x.nome+(x.hora?' | '+x.hora:'')+(x.extra?' | extra':'')).join('\n'))+'</textarea><div class="hint">Um por linha, no formato Nome | horário. Ex.: Manhã | 10h</div>'
     + '<label class="f" for="cIg">Link do Instagram</label><input class="inp" id="cIg" name="instagram" type="url" value="'+esc(((c.redes||{}).instagram)||'')+'">'
     + '<label class="f" for="cRec">Atividades fixas da semana</label><textarea class="inp" id="cRec" name="recorrentes" rows="4" placeholder="domingo | 17h | Acompanhamento Inicial | Sala 01">'+esc(recorrentes().map(r => [DIAS[r.dia], r.hora, r.titulo, r.local].join(' | ')).join('\n'))+'</textarea><div class="hint">Uma por linha: <b>dia | horário | nome | local</b>. Entram sozinhas na “Agenda da semana” toda vez que ela for gerada.</div>'
     + '<label class="f" for="cCv">Modelo da agenda da semana no Canva</label><input class="inp" id="cCv" name="canvaAgenda" type="url" placeholder="https://canva.link/…" value="'+esc(c.canvaAgenda||'')+'"><div class="hint">Link de edição do modelo. Aparece no botão “🎨 Abrir no Canva” da Agenda da semana.</div>'
@@ -3340,7 +3343,8 @@ document.addEventListener('submit', async e => {
   const lines = k => String(fd.get(k)||'').split('\n').map(s=>s.trim()).filter(Boolean);
   const data = { ...old, igreja:String(fd.get('igreja')||'').trim(),
     conexoes: lines('conexoes').map(n=>({id:slug(n), nome:n})),
-    cultos: lines('cultos').map(l => { const [n,h] = l.split('|').map(s=>s.trim()); return {id:slug(n), nome:n, hora:h||''}; }),
+    cultos: lines('cultos').map(l => { const [n,h,x] = l.split('|').map(s=>s.trim()); const id = slug(n), ant = cultos().find(c => c.id === id);
+      return {id, nome:n, hora:h||'', ...((x && /extra/i.test(x)) || (ant && ant.extra && !x) ? {extra:true} : {})}; }),
     diasCulto: fd.getAll('dia').map(Number),
     redes: {...(old.redes||{}), instagram:String(fd.get('instagram')||'').trim(), youtube:String(fd.get('youtube')||'').trim()},
     canvaAgenda: String(fd.get('canvaAgenda')||'').trim(),
