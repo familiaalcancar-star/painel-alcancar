@@ -1233,7 +1233,7 @@ document.addEventListener('click', e => {
 function viewEscala(){
   if (S.det) return viewDetalhe();
   const bar = '<div class="bar"><div class="month"><button class="icon-btn" data-mes="-1" aria-label="Mês anterior">‹</button><strong>'+esc(mesLabel())+'</strong><button class="icon-btn" data-mes="1" aria-label="Próximo mês">›</button></div>'
-    + '<span style="flex:1"></span>' + (isAdm() ? '<button class="btn ghost" data-importar>Importar escala</button><button class="btn" data-esc-novo>+ Culto extra</button>' : '') + '</div>';
+    + '<span style="flex:1"></span>' + (isAdm() ? '<button class="btn ghost" data-esc-con>🤝 Escala de conexões</button><button class="btn ghost" data-importar>Importar escala</button><button class="btn" data-esc-novo>+ Culto extra</button>' : '') + '</div>';
   if (!S.perDe) { const [yy,mm] = S.mes.split('-').map(Number); S.perDe = S.mes+'-01'; S.perAte = isoLocal(new Date(yy, mm+2, 0)); }
   const exp = !podeExportar() ? '' : '<h2 class="section-title">Exportar</h2><div class="card"><div class="meta">Deste mês</div><div class="bar" style="margin:8px 0 0"><button class="btn ghost small" data-exp="csv">Planilha do mês</button>'+(temGestao()?'<button class="btn ghost small" data-exp="ficha">Check-in do mês</button>':'')+'</div>'
     + '<div class="meta" style="margin-top:18px">Planilha personalizada</div><div class="row"><div><label class="f" for="xDe">De</label><input class="inp" id="xDe" type="date" value="'+esc(S.perDe)+'"></div><div><label class="f" for="xAte">Até</label><input class="inp" id="xAte" type="date" value="'+esc(S.perAte)+'"></div></div>'
@@ -2600,6 +2600,67 @@ async function cmpGerar(tipo, btn){
     await baixar(arq, blob);
   } catch(e) { console.warn(e); toast(e && e.message && !/fetch|network/i.test(e.message) ? e.message : 'Não foi possível gerar agora.'); }
   finally { btn.disabled = false; btn.textContent = txt0; }
+}
+
+/* ---------- ESCALA DE CONEXÕES (só administrador) ----------
+   Só escolhe qual conexão fica na Direção do culto e no Super Kids em cada dia/culto, sem mexer em nomes. */
+const EC = {de:null, ate:null, rows:[], sel:{}, separar:{}};
+const EC_AREAS = () => areas().filter(a => a.porConexao);
+async function formEscalaConexoes(){
+  if (!EC.de) { let d = hoje(); while (new Date(d+'T12:00:00').getDay() !== 0) d = somaDias(d, 1); EC.de = d; EC.ate = somaDias(d, 90); }
+  const r = await sb.from('escalas').select('id,d').gte('data', EC.de).lte('data', EC.ate).limit(3000); EC.rows = linhas(r);
+  EC.sel = {}; EC.separar = {};
+  EC.rows.filter(x => EC_AREAS().some(a => a.id === x.area)).forEach(x => EC.sel[docId(x.data, x.culto, x.area)] = conexoesDe(x).slice());
+  const dias = {}; listaCultos(EC.de, EC.ate, EC.rows).forEach(c => (dias[c.data] ||= []).push(c.culto));
+  Object.entries(dias).forEach(([d, cs]) => { if (cs.length > 1) EC.separar[d] = EC_AREAS().some(a => JSON.stringify(EC.sel[docId(d, cs[0], a.id)]||[]) !== JSON.stringify(EC.sel[docId(d, cs[1], a.id)]||[])); });
+  EC.dias = dias; ecAbrir();
+}
+function ecChips(d, cu, a){ const k = docId(d, cu, a.id), sel = EC.sel[k] || [];
+  return '<div class="ec-linha"><span class="ec-area">'+esc(a.nome)+'</span><div class="chips ec-chips">'+conexoes().map(c => '<button type="button" class="chip" data-ec="'+esc(k)+'" data-con="'+esc(c.id)+'" aria-pressed="'+sel.includes(c.id)+'">'+esc(c.nome)+'</button>').join('')+'</div></div>'; }
+function ecDia(d){ const cs = EC.dias[d], sep = EC.separar[d];
+  const obs = [...new Set(EC.rows.filter(x => x.data === d && x.obs).map(x => String(x.obs)))].slice(0, 1).join('');
+  const blocos = sep ? cs.map(cu => '<div class="ec-culto">'+(cultoInfo(cu, d).noite ? '🌙 ' : '☀️ ')+esc(cultoInfo(cu, d).nome)+'</div>'+EC_AREAS().map(a => ecChips(d, cu, a)).join('')).join('')
+    : EC_AREAS().map(a => ecChips(d, cs[0], a)).join('');
+  return '<div class="card ec-dia" data-ec-dia="'+d+'"><div class="ec-cab"><b>'+esc(maiusc1(fmtDia(d)))+'</b>'+(obs ? '<span class="tag">'+esc(obs.slice(0, 30))+'</span>' : '')
+    + (cs.length > 1 ? '<label class="ec-sep"><input type="checkbox" data-ec-sep="'+d+'"'+(sep ? ' checked' : '')+'> manhã e noite diferentes</label>' : '<span class="meta">'+esc(cultoInfo(cs[0], d).nome)+'</span>')+'</div>'+blocos+'</div>'; }
+function ecAbrir(){
+  abrir('<form class="ec-form"><h2>🤝 Escala de conexões</h2><p class="meta" style="margin:0 0 8px">Toque na conexão que fica na <b>Direção do culto</b> e no <b>Super Kids</b> de cada dia. Pode marcar mais de uma (ex.: The Chosen + Betel). Os nomes das pessoas não mudam aqui.</p>'
+    + '<div class="row"><div><label class="f" for="ecDe">De</label><input class="inp" type="date" id="ecDe" value="'+EC.de+'"></div><div><label class="f" for="ecAte">Até</label><input class="inp" type="date" id="ecAte" value="'+EC.ate+'"></div></div>'
+    + '<div class="bar" style="margin:6px 0 10px"><button type="button" class="btn ghost small" data-ec-periodo>Mostrar período</button></div>'
+    + '<div id="ecLista">'+(Object.keys(EC.dias).length ? Object.keys(EC.dias).sort().map(ecDia).join('') : '<div class="empty">Nenhum culto nesse período.</div>')+'</div>'
+    + '<div class="end"><button type="button" class="btn ghost" data-cancel>Cancelar</button><button type="submit" class="btn">Salvar escala de conexões</button></div></form>', ecSalvar);
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-esc-con]') && isAdm()) { formEscalaConexoes(); return; }
+  const b = e.target.closest('[data-ec]'); if (b) { const k = b.dataset.ec, c = b.dataset.con, l = EC.sel[k] ||= []; const i = l.indexOf(c);
+    if (i >= 0) l.splice(i, 1); else l.push(c); b.setAttribute('aria-pressed', String(i < 0)); return; }
+  if (e.target.closest('[data-ec-periodo]')) { EC.de = $('#ecDe').value || EC.de; EC.ate = $('#ecAte').value || EC.ate; if (EC.ate < EC.de) { toast('“Até” precisa vir depois de “De”.'); return; }
+    if ((new Date(EC.ate) - new Date(EC.de)) / 864e5 > 200) { toast('Escolha até uns 6 meses por vez.'); return; } formEscalaConexoes(); }
+});
+document.addEventListener('change', e => { const c = e.target.closest('[data-ec-sep]'); if (!c) return; const d = c.dataset.ecSep, cs = EC.dias[d];
+  EC.separar[d] = c.checked;
+  if (!c.checked) EC_AREAS().forEach(a => EC.sel[docId(d, cs[1], a.id)] = (EC.sel[docId(d, cs[0], a.id)] || []).slice());
+  const card = c.closest('.ec-dia'); card.outerHTML = ecDia(d); });
+async function ecSalvar(){
+  const mud = [];
+  Object.entries(EC.dias).forEach(([d, cs]) => cs.forEach(cu => EC_AREAS().forEach(a => {
+    const k = docId(d, cu, a.id), src = EC.separar[d] ? k : docId(d, cs[0], a.id), nova = (EC.sel[src] || []).slice();
+    const x = EC.rows.find(r => r.id === k), antes = conexoesDe(x);
+    if (JSON.stringify(antes) === JSON.stringify(nova) || (!x && !nova.length)) return;
+    mud.push({k, x, d, cu, a, nova}); })));
+  if (!mud.length) { toast('Nada mudou.'); return true; }
+  let ok = 0, limpos = 0;
+  for (const m of mud) {
+    const base = m.x ? semId(m.x) : {data:m.d, culto:m.cu, area:m.a.id, obs:'', funcoes:fnsArea(m.a, null, m.cu).map(f => ({nome:f.nome, pessoas:[]}))};
+    let funcoes = base.funcoes || [];
+    // trocou de conexão: os nomes eram da conexão anterior
+    if (m.x && conexoesDe(m.x).length && funcoes.some(f => (f.pessoas||[]).length)) { funcoes = funcoes.map(f => ({...f, pessoas:[]})); limpos++; }
+    try { await ref('escalas', m.k).set({...base, funcoes, conexoes:m.nova, conexao:m.nova[0] || null, atualizadoEm:new Date().toISOString()}); ok++; } catch(err){ console.warn(err); }
+  }
+  await logar('editou', 'escala', 'Escala de conexões: '+ok+' culto'+(ok>1?'s':'')+' ('+EC.de.split('-').reverse().join('/')+' a '+EC.ate.split('-').reverse().join('/')+')', null, null);
+  await RECARGA.escalas();
+  toast(ok === mud.length ? 'Escala de conexões salva ('+ok+').' + (limpos ? ' Em '+limpos+' culto(s) a conexão mudou e os nomes antigos saíram.' : '') : 'Salvei '+ok+' de '+mud.length+'. Tente de novo.');
+  return true;
 }
 /* ---------- IMPORTAR ESCALA (só administrador) ---------- */
 // Lê um Excel, CSV ou PDF com a escala e preenche Direção do culto e Super Kids (nomes das
